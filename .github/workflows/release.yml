@@ -72,7 +72,17 @@ jobs:
           if [ -z "$VERSION_NAME" ]; then VERSION_NAME="$TAG_VER"; fi
           export VERSION_NAME
           mkdir -p ../dist-android
-          gradle assembleRelease --no-daemon --stacktrace
+          if ! gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee ../gradle-release.log; then
+            {
+              echo "### Android Release APK Build Failed"
+              echo '```text'
+              grep -nE "^(e: |FAILURE:|> |Caused by:|ERROR:|\* What went wrong:)" ../gradle-release.log | head -n 60 || true
+              echo "---"
+              tail -n 60 ../gradle-release.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           APK_DIR="app/build/outputs/apk/release"
           ls -la "$APK_DIR"
           APK_SRC=$(find "$APK_DIR" -maxdepth 2 -name '*.apk' | head -n 1 || true)

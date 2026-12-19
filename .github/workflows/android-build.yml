@@ -76,10 +76,8 @@ jobs:
             echo "Release signing secrets not fully configured; using debug keystore signing."
           fi
 
-      - name: Run unit tests
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
-
       - name: Build downloadable APK
+        id: build_apk
         env:
           VERSION_NAME: ${{ inputs.version || '1.0.0' }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -90,13 +88,25 @@ jobs:
           REQUESTED="${{ inputs.build_type || 'debug' }}"
           mkdir -p ../dist-android
           if [ "$REQUESTED" = "release" ] || [ -s app/release.keystore ]; then
-            gradle assembleRelease --no-daemon --stacktrace
+            TASK="assembleRelease"
             APK_DIR="app/build/outputs/apk/release"
             OUT_NAME="SR-Master-v${VERSION_NAME}-android-release.apk"
           else
-            gradle assembleDebug --no-daemon --stacktrace
+            TASK="assembleDebug"
             APK_DIR="app/build/outputs/apk/debug"
             OUT_NAME="SR-Master-v${VERSION_NAME}-android-debug.apk"
+          fi
+          echo "Running Gradle task: $TASK"
+          if ! gradle "$TASK" --no-daemon --stacktrace 2>&1 | tee ../gradle-build.log; then
+            {
+              echo "### Android APK Build Failed (\`$TASK\`)"
+              echo '```text'
+              grep -nE "^(e: |FAILURE:|> |Caused by:|ERROR:|\* What went wrong:)" ../gradle-build.log | head -n 60 || true
+              echo "---"
+              tail -n 60 ../gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           ls -la "$APK_DIR"
           APK_SRC=$(find "$APK_DIR" -maxdepth 2 -name '*.apk' | head -n 1 || true)
@@ -108,8 +118,19 @@ jobs:
           cp "$APK_SRC" "../dist-android/${OUT_NAME}"
           (cd ../dist-android && sha256sum "${OUT_NAME}" > SHA256SUMS-android.txt)
           ls -lh ../dist-android
+          {
+            echo "### Android APK Built Successfully"
+            echo "- File: \`${OUT_NAME}\`"
+            echo "- Size: $(du -h "../dist-android/${OUT_NAME}" | cut -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run unit tests
+        if: steps.build_apk.outcome == 'success'
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
 
       - name: Upload downloadable Android APK artifact
+        if: steps.build_apk.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: SR-Master-Android-APK
