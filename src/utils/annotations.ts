@@ -347,3 +347,55 @@ export function hitTestAnnotation(stroke: AnnotationStroke, nx: number, ny: numb
 
   return false;
 }
+
+export function clampZoomLevel(level: number): number {
+  return Math.max(1, Math.min(4, Math.round(level * 100) / 100));
+}
+
+export function clampZoomCenter(cx: number, cy: number, zoom: number): { x: number; y: number } {
+  const z = Math.max(1, zoom);
+  const halfSpan = 0.5 / z;
+  return {
+    x: Math.max(halfSpan, Math.min(1 - halfSpan, cx)),
+    y: Math.max(halfSpan, Math.min(1 - halfSpan, cy)),
+  };
+}
+
+/**
+ * Converts a normalized (0..1) pointer position on the stage element into
+ * normalized (0..1) world coordinates inside the zoomed video frame.
+ */
+export function stageToWorldPoint(
+  stageX: number,
+  stageY: number,
+  zoom: number,
+  cx: number,
+  cy: number
+): { x: number; y: number } {
+  const z = Math.max(1, zoom);
+  const clamped = clampZoomCenter(cx, cy, z);
+  return {
+    x: Math.max(0, Math.min(1, clamped.x + (stageX - 0.5) / z)),
+    y: Math.max(0, Math.min(1, clamped.y + (stageY - 0.5) / z)),
+  };
+}
+
+/**
+ * Converts normalized (0..1) world coordinates back to normalized (0..1)
+ * position on the stage element for DOM overlays like inline text input.
+ */
+export function worldToStagePoint(
+  worldX: number,
+  worldY: number,
+  zoom: number,
+  cx: number,
+  cy: number
+): { x: number; y: number } {
+  const z = Math.max(1, zoom);
+  const clamped = clampZoomCenter(cx, cy, z);
+  return {
+    x: 0.5 + (worldX - clamped.x) * z,
+    y: 0.5 + (worldY - clamped.y) * z,
+  };
+}
+

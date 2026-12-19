@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   AppWindow,
@@ -6,6 +7,8 @@ import {
   Circle,
   Crop,
   Eraser,
+  Eye,
+  EyeOff,
   Globe,
   Highlighter,
   Mic,
@@ -17,8 +20,10 @@ import {
   Pause,
   PenLine,
   Pencil,
+  PictureInPicture2,
   Play,
   Redo2,
+  RotateCcw,
   Sparkles,
   Square,
   Square as BoxIcon,
@@ -29,6 +34,8 @@ import {
   Video,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   RESOLUTION_MAP,
@@ -44,8 +51,16 @@ import {
   type RecorderStatus,
   type ResolutionPreset,
   type VideoQualityPreset,
+  type ZoomState,
 } from '../types';
-import { renderAnnotationStroke, renderLaserTrail } from '../utils/annotations';
+import { useFloatingPip } from '../hooks/useFloatingPip';
+import {
+  clampZoomCenter,
+  renderAnnotationStroke,
+  renderLaserTrail,
+  stageToWorldPoint,
+  worldToStagePoint,
+} from '../utils/annotations';
 import type { AudioMeterLevels } from '../utils/audioMixer';
 import { formatBytes, formatDuration, selectVideoCodec } from '../utils/format';
 import { AudioMeter } from './AudioMeter';
@@ -85,6 +100,15 @@ interface RecorderViewProps {
   onClearAnnotations: () => void;
   onPushLaserPoint: (normX: number, normY: number) => void;
   laserPointsRef: React.RefObject<LaserPoint[]>;
+  zoom: ZoomState;
+  onSetZoom: (level: number, center?: { x: number; y: number }) => void;
+  onZoomInAt: (stageX?: number, stageY?: number, step?: number) => void;
+  onZoomOutAt: (stageX?: number, stageY?: number, step?: number) => void;
+  onPanZoomBy: (deltaStageX: number, deltaStageY: number) => void;
+  onResetZoom: () => void;
+  stealthMode: boolean;
+  onToggleStealthMode: () => void;
+  onNotice: (msg: string) => void;
   onCanvasClick: (normX: number, normY: number) => void;
   onStartRecording: (mode: CaptureMode) => void;
   onPauseRecording: () => void;
@@ -133,6 +157,7 @@ const STROKE_SIZES = [
 
 const TOOL_HOTKEYS: Record<string, AnnotationTool> = {
   v: 'pointer',
+  z: 'zoom',
   k: 'laser',
   p: 'pen',
   n: 'pencil',
@@ -145,6 +170,8 @@ const TOOL_HOTKEYS: Record<string, AnnotationTool> = {
   x: 'text',
   e: 'eraser',
 };
+
+const ZOOM_PRESETS = [1, 1.5, 2, 3];
 
 export function RecorderView({
   settings,
@@ -181,6 +208,15 @@ export function RecorderView({
   onClearAnnotations,
   onPushLaserPoint,
   laserPointsRef,
+  zoom,
+  onSetZoom,
+  onZoomInAt,
+  onZoomOutAt,
+  onPanZoomBy,
+  onResetZoom,
+  stealthMode,
+  onToggleStealthMode,
+  onNotice,
   onCanvasClick,
   onStartRecording,
   onPauseRecording,
@@ -200,15 +236,30 @@ export function RecorderView({
   const idleLaserRafRef = useRef<number>(0);
   const textDraftRef = useRef<{ x: number; y: number; value: string } | null>(null);
   const textCommittedRef = useRef(false);
+  const lastPointerStageRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const spaceDownRef = useRef(false);
+  const panStateRef = useRef<{ active: boolean; lastX: number; lastY: number; startX: number; startY: number; moved: boolean; zoomClick: boolean }>({
+    active: false,
+    lastX: 0,
+    lastY: 0,
+    startX: 0,
+    startY: 0,
+    moved: false,
+    zoomClick: false,
+  });
+
+  const pip = useFloatingPip();
 
   const isActive = status === 'recording' || status === 'paused' || status === 'countdown' || status === 'saving';
   const isLiveSession = status === 'recording' || status === 'paused';
-  const showAnnotationDock = isLiveSession || showIdleAnnotate;
+  const showAnnotationDock = (isLiveSession || showIdleAnnotate) && !stealthMode;
   const isDrawingEnabled =
     status !== 'countdown' && status !== 'saving' && annotationTool !== 'pointer';
   const codec = selectVideoCodec(settings.preferredFormat);
   const effectiveLaserColor = annotationColor === '#111318' ? '#FF4545' : annotationColor;
   const supportsFill = annotationTool === 'box' || annotationTool === 'circle' || annotationTool === 'triangle';
+  const isZoomed = zoom.level > 1.01;
+  const clampedZoomCenter = clampZoomCenter(zoom.centerX, zoom.centerY, zoom.level);
 
   useEffect(() => {
     const vid = webcamVideoRef.current;
@@ -256,6 +307,13 @@ export function RecorderView({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, targetW, targetH);
+    ctx.save();
+    if (zoom.level > 1.001) {
+      const c = clampZoomCenter(zoom.centerX, zoom.centerY, zoom.level);
+      ctx.translate(targetW / 2, targetH / 2);
+      ctx.scale(zoom.level, zoom.level);
+      ctx.translate(-c.x * targetW, -c.y * targetH);
+    }
     for (const s of annotations) {
       renderAnnotationStroke(ctx, s, targetW, targetH);
     }
@@ -265,7 +323,8 @@ export function RecorderView({
     if (liveLaser.length > 0) {
       renderLaserTrail(ctx, liveLaser, targetW, targetH, now, effectiveLaserColor);
     }
-  }, [annotations, effectiveLaserColor, laserPointsRef]);
+    ctx.restore();
+  }, [annotations, effectiveLaserColor, laserPointsRef, zoom.centerX, zoom.centerY, zoom.level]);
 
   useEffect(() => {
     if (isActive) return;
@@ -296,7 +355,7 @@ export function RecorderView({
     idleLaserRafRef.current = requestAnimationFrame(tick);
   }, [isActive, laserPointsRef, paintIdleOverlay]);
 
-  // Classroom annotation keyboard shortcuts (active while in RecorderView)
+  // Classroom annotation, zoom & stealth keyboard shortcuts (active while in RecorderView)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -308,6 +367,10 @@ export function RecorderView({
       }
       if (status === 'countdown' || status === 'saving') return;
 
+      if (e.code === 'Space' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        spaceDownRef.current = true;
+      }
+
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (key === 'z') {
@@ -317,24 +380,93 @@ export function RecorderView({
         } else if (key === 'y') {
           e.preventDefault();
           onRedoAnnotation();
+        } else if (key === '=' || key === '+') {
+          e.preventDefault();
+          onZoomInAt(lastPointerStageRef.current.x, lastPointerStageRef.current.y, 0.5);
+        } else if (key === '-') {
+          e.preventDefault();
+          onZoomOutAt(lastPointerStageRef.current.x, lastPointerStageRef.current.y, 0.5);
+        } else if (key === '0') {
+          e.preventDefault();
+          onResetZoom();
         }
         return;
       }
 
       if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+      if (key === 'g') {
+        e.preventDefault();
+        onToggleStealthMode();
+        return;
+      }
+      if (key === '=' || key === '+') {
+        e.preventDefault();
+        onZoomInAt(lastPointerStageRef.current.x, lastPointerStageRef.current.y, 0.5);
+        return;
+      }
+      if (key === '-') {
+        e.preventDefault();
+        onZoomOutAt(lastPointerStageRef.current.x, lastPointerStageRef.current.y, 0.5);
+        return;
+      }
+      if (key === '0') {
+        e.preventDefault();
+        onResetZoom();
+        return;
+      }
+
       const mapped = TOOL_HOTKEYS[key];
       if (mapped) {
         e.preventDefault();
         setTextDraft(null);
+        textDraftRef.current = null;
         onChangeAnnotationTool(mapped);
         if (mapped !== 'pointer' && !isLiveSession) {
           setShowIdleAnnotate(true);
         }
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') spaceDownRef.current = false;
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isLiveSession, onChangeAnnotationTool, onRedoAnnotation, onUndoAnnotation, status]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    isLiveSession,
+    onChangeAnnotationTool,
+    onRedoAnnotation,
+    onResetZoom,
+    onToggleStealthMode,
+    onUndoAnnotation,
+    onZoomInAt,
+    onZoomOutAt,
+    status,
+  ]);
+
+  // Non-passive wheel listener for smooth zoom anywhere under the cursor
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (e: WheelEvent) => {
+      if (status === 'countdown' || status === 'saving') return;
+      const shouldZoom = annotationTool === 'zoom' || e.ctrlKey || e.metaKey || e.altKey;
+      if (!shouldZoom) return;
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const sx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(rect.width, 1)));
+      const sy = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(rect.height, 1)));
+      lastPointerStageRef.current = { x: sx, y: sy };
+      if (e.deltaY < 0) onZoomInAt(sx, sy, 0.35);
+      else if (e.deltaY > 0) onZoomOutAt(sx, sy, 0.35);
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [annotationTool, onZoomInAt, onZoomOutAt, status]);
 
   useEffect(() => {
     textDraftRef.current = textDraft;
@@ -383,14 +515,76 @@ export function RecorderView({
     };
   };
 
+  const toWorldPoint = (stageX: number, stageY: number) =>
+    stageToWorldPoint(stageX, stageY, zoom.level, zoom.centerX, zoom.centerY);
+
+  const handleTogglePip = async () => {
+    if (pip.isOpen) {
+      pip.closePip();
+      return;
+    }
+    const opened = await pip.openPip();
+    if (!opened) {
+      onNotice('Floating Mini Bar requires Chrome or Edge desktop. Press G to hide controls during recording.');
+    }
+  };
+
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (annotationTool === 'pointer' || status === 'countdown' || status === 'saving') return;
-    const p = getNormPoint(e.clientX, e.clientY);
+    if (status === 'countdown' || status === 'saving') return;
+    const stagePt = getNormPoint(e.clientX, e.clientY);
+    lastPointerStageRef.current = stagePt;
+
+    // Middle mouse button or Space+drag pans anytime when zoomed in
+    if ((e.button === 1 || spaceDownRef.current) && isZoomed) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      panStateRef.current = {
+        active: true,
+        lastX: stagePt.x,
+        lastY: stagePt.y,
+        startX: stagePt.x,
+        startY: stagePt.y,
+        moved: false,
+        zoomClick: false,
+      };
+      return;
+    }
+
+    if (annotationTool === 'pointer') return;
+
+    if (annotationTool === 'zoom') {
+      if (e.button === 2) {
+        e.preventDefault();
+        onZoomOutAt(stagePt.x, stagePt.y, 0.5);
+        return;
+      }
+      if (e.shiftKey) {
+        e.preventDefault();
+        onZoomOutAt(stagePt.x, stagePt.y, 0.5);
+        return;
+      }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      panStateRef.current = {
+        active: true,
+        lastX: stagePt.x,
+        lastY: stagePt.y,
+        startX: stagePt.x,
+        startY: stagePt.y,
+        moved: false,
+        zoomClick: true,
+      };
+      return;
+    }
+
+    const p = toWorldPoint(stagePt.x, stagePt.y);
 
     if (annotationTool === 'text') {
       e.preventDefault();
-      if (textDraft) commitTextDraft();
-      setTextDraft({ x: p.x, y: p.y, value: '' });
+      if (textDraftRef.current) commitTextDraft();
+      const draft = { x: p.x, y: p.y, value: '' };
+      textDraftRef.current = draft;
+      textCommittedRef.current = false;
+      setTextDraft(draft);
       return;
     }
 
@@ -429,23 +623,39 @@ export function RecorderView({
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (status === 'countdown' || status === 'saving') return;
+    const stagePt = getNormPoint(e.clientX, e.clientY);
+    lastPointerStageRef.current = stagePt;
+
+    if (panStateRef.current.active) {
+      const dx = stagePt.x - panStateRef.current.lastX;
+      const dy = stagePt.y - panStateRef.current.lastY;
+      panStateRef.current.lastX = stagePt.x;
+      panStateRef.current.lastY = stagePt.y;
+      if (Math.hypot(stagePt.x - panStateRef.current.startX, stagePt.y - panStateRef.current.startY) > 0.008) {
+        panStateRef.current.moved = true;
+      }
+      if (isZoomed) {
+        onPanZoomBy(dx, dy);
+      }
+      return;
+    }
 
     if (annotationTool === 'laser') {
-      const p = getNormPoint(e.clientX, e.clientY);
+      const p = toWorldPoint(stagePt.x, stagePt.y);
       onPushLaserPoint(p.x, p.y);
       ensureIdleLaserLoop();
       return;
     }
 
     if (annotationTool === 'eraser' && isErasingRef.current) {
-      const p = getNormPoint(e.clientX, e.clientY);
+      const p = toWorldPoint(stagePt.x, stagePt.y);
       onEraseAtPoint(p.x, p.y);
       return;
     }
 
     const current = drawingStrokeRef.current;
     if (!current) return;
-    const p = getNormPoint(e.clientX, e.clientY);
+    const p = toWorldPoint(stagePt.x, stagePt.y);
     const isShape =
       current.tool === 'line' ||
       current.tool === 'arrow' ||
@@ -459,19 +669,43 @@ export function RecorderView({
     onUpdateLastAnnotation(next);
   };
 
-  const handleStagePointerUp = () => {
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (panStateRef.current.active) {
+      const { moved, zoomClick } = panStateRef.current;
+      panStateRef.current.active = false;
+      panStateRef.current.zoomClick = false;
+      if (zoomClick && !moved) {
+        const stagePt = getNormPoint(e.clientX, e.clientY);
+        onZoomInAt(stagePt.x, stagePt.y, 0.5);
+      }
+    }
     drawingStrokeRef.current = null;
     isErasingRef.current = false;
   };
 
+  const handleStageDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (annotationTool !== 'zoom' || status === 'countdown' || status === 'saving') return;
+    const stagePt = getNormPoint(e.clientX, e.clientY);
+    if (isZoomed) onResetZoom();
+    else onZoomInAt(stagePt.x, stagePt.y, 1);
+  };
+
+  const handleStageContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (annotationTool === 'zoom') {
+      e.preventDefault();
+    }
+  };
+
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (isDrawingEnabled || !settings.clickEffects || !isActive) return;
-    const p = getNormPoint(e.clientX, e.clientY);
+    const stagePt = getNormPoint(e.clientX, e.clientY);
+    const p = toWorldPoint(stagePt.x, stagePt.y);
     onCanvasClick(p.x, p.y);
   };
 
   const annotationTools: { id: AnnotationTool; label: string; hotkey: string; icon: typeof MousePointer }[] = [
     { id: 'pointer', label: 'Pointer', hotkey: 'V', icon: MousePointer },
+    { id: 'zoom', label: 'Zoom', hotkey: 'Z', icon: ZoomIn },
     { id: 'laser', label: 'Laser', hotkey: 'K', icon: Sparkles },
     { id: 'pen', label: 'Pen', hotkey: 'P', icon: PenLine },
     { id: 'pencil', label: 'Pencil', hotkey: 'N', icon: Pencil },
@@ -486,79 +720,281 @@ export function RecorderView({
   ];
 
   const stageCursorClass =
-    annotationTool === 'text'
-      ? 'cursor-text'
-      : annotationTool === 'eraser'
-        ? 'cursor-cell'
-        : isDrawingEnabled
-          ? 'cursor-crosshair'
-          : '';
+    annotationTool === 'zoom'
+      ? isZoomed
+        ? 'cursor-grab active:cursor-grabbing'
+        : 'cursor-zoom-in'
+      : annotationTool === 'text'
+        ? 'cursor-text'
+        : annotationTool === 'eraser'
+          ? 'cursor-cell'
+          : isDrawingEnabled
+            ? 'cursor-crosshair'
+            : '';
 
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-      {/* Main Studio Preview & Controls */}
-      <div className="xl:col-span-8 space-y-5">
-        {/* Capture Mode Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10">
-            {modes.map((m) => {
-              const Icon = m.icon;
-              const selected = captureMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  disabled={isActive}
-                  onClick={() => handleSelectMode(m.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                    selected
-                      ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
-                      : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
+  const textDraftStagePos = textDraft
+    ? worldToStagePoint(textDraft.x, textDraft.y, zoom.level, zoom.centerX, zoom.centerY)
+    : null;
 
-          <div className="flex items-center gap-2.5">
-            {!isActive && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowIdleAnnotate((prev) => {
-                    const next = !prev;
-                    if (!next) {
-                      setTextDraft(null);
-                      onChangeAnnotationTool('pointer');
-                    }
-                    return next;
-                  });
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  showIdleAnnotate
-                    ? 'bg-[#6C63FF] text-white'
-                    : 'bg-white dark:bg-[#191D24] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
-                }`}
-              >
-                <PenLine className="w-3.5 h-3.5" />
-                Annotate{annotations.length > 0 ? ` (${annotations.length})` : ''}
-              </button>
-            )}
-            <div className="text-xs text-slate-500 dark:text-[#A3AAB5] font-mono tabular-nums">
-              {activeInfo
-                ? `${activeInfo.width}×${activeInfo.height} · ${activeInfo.fps} FPS`
-                : captureMode === 'region'
-                  ? `${Math.round(settings.crop.w * 100)}% × ${Math.round(settings.crop.h * 100)}% crop`
-                  : `${RESOLUTION_MAP[settings.resolution].width}×${RESOLUTION_MAP[settings.resolution].height} · ${settings.frameRate} FPS`}
-            </div>
-          </div>
+  const pipContent = (
+    <div className="h-screen w-screen bg-[#111318] text-[#F4F5F7] p-3 flex flex-col justify-between gap-2.5 select-none">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              status === 'recording' ? 'bg-[#FF4545] animate-pulse' : status === 'paused' ? 'bg-amber-400' : 'bg-slate-500'
+            }`}
+          />
+          <span className="text-xs font-semibold">
+            {status === 'recording' ? 'Recording' : status === 'paused' ? 'Paused' : 'Ready'}
+          </span>
+          <span className="font-mono text-xs tabular-nums text-[#A3AAB5]">{formatDuration(elapsedSeconds)}</span>
         </div>
 
+        <div className="flex items-center gap-1.5">
+          {status === 'idle' ? (
+            <button
+              type="button"
+              onClick={() => onStartRecording(captureMode)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF4545] text-white text-[11px] font-semibold cursor-pointer"
+            >
+              <Circle className="w-2.5 h-2.5 fill-current" />
+              Rec
+            </button>
+          ) : (
+            <>
+              {status === 'recording' ? (
+                <button
+                  type="button"
+                  onClick={onPauseRecording}
+                  title="Pause"
+                  className="p-1.5 rounded-lg bg-[#222833] text-white cursor-pointer"
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                </button>
+              ) : status === 'paused' ? (
+                <button
+                  type="button"
+                  onClick={onResumeRecording}
+                  title="Resume"
+                  className="p-1.5 rounded-lg bg-[#00C9A7] text-[#111318] cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onSnapshotActive}
+                title="Snap screenshot"
+                className="p-1.5 rounded-lg bg-[#222833] text-white cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onStopRecording}
+                title="Stop & Save"
+                className="p-1.5 rounded-lg bg-[#FF4545] text-white cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={zoom.level <= 1}
+            onClick={() => onZoomOutAt(0.5, 0.5, 0.5)}
+            className="p-1.5 rounded-lg bg-[#222833] text-white disabled:opacity-35 cursor-pointer"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onResetZoom}
+            className="px-2 py-1 rounded-lg bg-[#191D24] border border-white/10 font-mono text-[11px] tabular-nums cursor-pointer"
+            title="Reset Zoom"
+          >
+            {zoom.level.toFixed(1)}×
+          </button>
+          <button
+            type="button"
+            disabled={zoom.level >= 4}
+            onClick={() => onZoomInAt(0.5, 0.5, 0.5)}
+            className="p-1.5 rounded-lg bg-[#222833] text-white disabled:opacity-35 cursor-pointer"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {(
+            [
+              { id: 'pointer', icon: MousePointer, label: 'Pointer' },
+              { id: 'zoom', icon: ZoomIn, label: 'Zoom' },
+              { id: 'laser', icon: Sparkles, label: 'Laser' },
+              { id: 'pen', icon: PenLine, label: 'Pen' },
+              { id: 'highlighter', icon: Highlighter, label: 'Highlight' },
+              { id: 'arrow', icon: MoveUpRight, label: 'Arrow' },
+              { id: 'box', icon: BoxIcon, label: 'Rect' },
+              { id: 'circle', icon: Circle, label: 'Circle' },
+              { id: 'eraser', icon: Eraser, label: 'Eraser' },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = annotationTool === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => onChangeAnnotationTool(item.id)}
+                className={`p-1.5 rounded-lg cursor-pointer ${
+                  active ? (item.id === 'eraser' ? 'bg-[#FF4545] text-white' : 'bg-[#6C63FF] text-white') : 'bg-[#222833] text-[#A3AAB5]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            disabled={annotations.length === 0}
+            onClick={onClearAnnotations}
+            title="Clear markings"
+            className="p-1.5 rounded-lg bg-[#222833] text-[#A3AAB5] hover:text-[#FF4545] disabled:opacity-35 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={stealthMode ? 'max-w-6xl mx-auto' : 'grid grid-cols-1 xl:grid-cols-12 gap-6 items-start'}>
+      {pip.pipContainer && createPortal(pipContent, pip.pipContainer)}
+      {/* Main Studio Preview & Controls */}
+      <div className={stealthMode ? 'space-y-4' : 'xl:col-span-8 space-y-5'}>
+        {/* Capture Mode Switcher + Zoom & Clean View Controls */}
+        {!stealthMode && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10">
+              {modes.map((m) => {
+                const Icon = m.icon;
+                const selected = captureMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={isActive}
+                    onClick={() => handleSelectMode(m.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                      selected
+                        ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
+                        : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Always-reachable compact Zoom bar */}
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-0.5">
+                <button
+                  type="button"
+                  disabled={zoom.level <= 1}
+                  onClick={() => onZoomOutAt(0.5, 0.5, 0.5)}
+                  title="Zoom Out (-)"
+                  className="p-1.5 rounded-md text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] disabled:opacity-35 cursor-pointer"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetZoom}
+                  title="Reset Zoom to 1× (0)"
+                  className="px-2 py-1 text-[11px] font-mono font-semibold tabular-nums text-slate-800 dark:text-[#F4F5F7] cursor-pointer"
+                >
+                  {zoom.level.toFixed(1)}×
+                </button>
+                <button
+                  type="button"
+                  disabled={zoom.level >= 4}
+                  onClick={() => onZoomInAt(0.5, 0.5, 0.5)}
+                  title="Zoom In (+)"
+                  className="p-1.5 rounded-md text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] disabled:opacity-35 cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {!isActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowIdleAnnotate((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setTextDraft(null);
+                        textDraftRef.current = null;
+                        onChangeAnnotationTool('pointer');
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    showIdleAnnotate
+                      ? 'bg-[#6C63FF] text-white'
+                      : 'bg-white dark:bg-[#191D24] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                  }`}
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  Annotate{annotations.length > 0 ? ` (${annotations.length})` : ''}
+                </button>
+              )}
+
+              {pip.isSupported && (
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePip()}
+                  title="Open always-on-top Mini Control Bar outside the recording"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    pip.isOpen
+                      ? 'bg-[#00C9A7] text-[#111318]'
+                      : 'bg-white dark:bg-[#191D24] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                  }`}
+                >
+                  <PictureInPicture2 className="w-3.5 h-3.5" />
+                  Mini Bar
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleStealthMode}
+                title="Hide controls for a clean screen (G)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#191D24] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                Hide UI
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* One-Click Studio Presets */}
-        {!isActive && (
+        {!isActive && !stealthMode && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-slate-500 dark:text-[#A3AAB5] mr-1">Presets:</span>
             {STUDIO_PRESETS.map((p) => {
@@ -594,6 +1030,8 @@ export function RecorderView({
         <div
           ref={stageRef}
           onClick={handleStageClick}
+          onDoubleClick={handleStageDoubleClick}
+          onContextMenu={handleStageContextMenu}
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
@@ -605,9 +1043,15 @@ export function RecorderView({
             className={`w-full h-full object-contain ${isActive ? 'block' : 'hidden'}`}
           />
 
-          {/* Idle preview placeholder */}
+          {/* Idle preview placeholder (scaled by zoom so teachers can preview zoom before recording) */}
           {!isActive && captureMode !== 'region' && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
+            <div
+              style={{
+                transformOrigin: `${clampedZoomCenter.x * 100}% ${clampedZoomCenter.y * 100}%`,
+                transform: isZoomed ? `scale(${zoom.level})` : undefined,
+              }}
+              className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center transition-transform duration-150 ease-out"
+            >
               <div className="w-16 h-16 rounded-2xl bg-[#191D24] border border-white/10 flex items-center justify-center text-[#6C63FF] mb-4">
                 {captureMode === 'window' ? (
                   <AppWindow className="w-7 h-7" />
@@ -621,17 +1065,23 @@ export function RecorderView({
                 Ready to capture {captureMode === 'window' ? 'a window' : captureMode === 'tab' ? 'a browser tab' : 'your screen'}
               </h2>
               <p className="mt-1.5 text-sm text-[#A3AAB5] max-w-md">
-                Click Start Recording to select a screen or window. Draw live annotations, toggle webcam, or snap frames right inside the recording.
+                Controls stay excluded from recordings. Use Zoom (Z or +/−) anywhere, draw annotations, or pop out the Mini Bar.
               </p>
               <div className="mt-4 text-xs text-[#A3AAB5] font-mono tabular-nums">
-                Shortcut: {settings.hotkeys.startStop}
+                {RESOLUTION_MAP[settings.resolution].width}×{RESOLUTION_MAP[settings.resolution].height} · {settings.frameRate} FPS · {settings.hotkeys.startStop}
               </div>
             </div>
           )}
 
           {/* Custom Region Visual Framing Preview */}
           {!isActive && captureMode === 'region' && (
-            <div className="absolute inset-0 bg-[#111318]">
+            <div
+              style={{
+                transformOrigin: `${clampedZoomCenter.x * 100}% ${clampedZoomCenter.y * 100}%`,
+                transform: isZoomed ? `scale(${zoom.level})` : undefined,
+              }}
+              className="absolute inset-0 bg-[#111318] transition-transform duration-150 ease-out"
+            >
               <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#6C63FF_1px,transparent_1px)] [background-size:20px_20px]" />
               <div
                 style={{
@@ -708,14 +1158,18 @@ export function RecorderView({
             />
           )}
 
-          {/* Inline Floating Text Annotation Input */}
-          {textDraft && (
+          {/* Inline Floating Text Annotation Input (world-aligned while zoomed) */}
+          {textDraft && textDraftStagePos && (
             <input
               type="text"
               autoFocus
               value={textDraft.value}
               placeholder="Type note, Enter…"
-              onChange={(e) => setTextDraft({ ...textDraft, value: e.target.value })}
+              onChange={(e) => {
+                const next = { ...textDraft, value: e.target.value };
+                textDraftRef.current = next;
+                setTextDraft(next);
+              }}
               onPointerDown={(e) => e.stopPropagation()}
               onKeyDown={(e) => {
                 e.stopPropagation();
@@ -724,13 +1178,14 @@ export function RecorderView({
                   commitTextDraft();
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
+                  textDraftRef.current = null;
                   setTextDraft(null);
                 }
               }}
               onBlur={commitTextDraft}
               style={{
-                left: `${Math.min(72, Math.max(2, textDraft.x * 100))}%`,
-                top: `${Math.min(84, Math.max(2, textDraft.y * 100))}%`,
+                left: `${Math.min(72, Math.max(2, textDraftStagePos.x * 100))}%`,
+                top: `${Math.min(84, Math.max(2, textDraftStagePos.y * 100))}%`,
                 color: annotationColor,
               }}
               className={`absolute z-20 px-2.5 py-1 rounded-lg text-sm font-bold border border-white/30 shadow-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF] min-w-[160px] max-w-[260px] ${
@@ -739,8 +1194,8 @@ export function RecorderView({
             />
           )}
 
-          {/* Live Recording / Paused Overlay Indicator + Live File Size */}
-          {(status === 'recording' || status === 'paused') && (
+          {/* DOM-only Live Recording / Paused Badge (never burned into recorded canvas) */}
+          {!stealthMode && (status === 'recording' || status === 'paused') && (
             <div className="absolute top-4 left-4 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-sm text-white text-xs font-medium pointer-events-none">
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
@@ -756,6 +1211,24 @@ export function RecorderView({
                 </>
               )}
             </div>
+          )}
+
+          {/* DOM-only Zoom Readout Pill (clickable to reset to 1×, never burned into recorded video) */}
+          {!stealthMode && isZoomed && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onResetZoom();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              title="Click to reset zoom (0)"
+              className="absolute top-4 right-4 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 backdrop-blur-sm text-white text-xs font-mono font-semibold tabular-nums cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-[#00C9A7]" />
+              {zoom.level.toFixed(1)}×
+              <RotateCcw className="w-3 h-3 opacity-75" />
+            </button>
           )}
 
           {/* Countdown Overlay */}
@@ -876,6 +1349,27 @@ export function RecorderView({
                 >
                   {annotationFilled ? 'Fill On' : 'Fill Off'}
                 </button>
+
+                <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-[#222833]">
+                  {ZOOM_PRESETS.map((z) => {
+                    const activeZ = Math.abs(zoom.level - z) < 0.08;
+                    return (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => (z === 1 ? onResetZoom() : onSetZoom(z))}
+                        title={`Zoom to ${z}×`}
+                        className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold tabular-nums transition-colors cursor-pointer ${
+                          activeZ
+                            ? 'bg-white dark:bg-[#111318] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
+                            : 'text-slate-500 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                        }`}
+                      >
+                        {z}×
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -920,7 +1414,7 @@ export function RecorderView({
         )}
 
         {/* Custom Area Crop Controls */}
-        {!isActive && captureMode === 'region' && (
+        {!isActive && !stealthMode && captureMode === 'region' && (
           <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-900 dark:text-[#F4F5F7]">Crop Area Presets</span>
@@ -1013,6 +1507,7 @@ export function RecorderView({
         )}
 
         {/* Transport Control Bar */}
+        {!stealthMode && (
         <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             {status === 'idle' ? (
@@ -1105,25 +1600,42 @@ export function RecorderView({
             </div>
           </div>
         </div>
+        )}
 
         {/* Live Audio Mixer Meters */}
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 grid grid-cols-1 sm:grid-cols-2 gap-5">
-          <AudioMeter
-            label={isTestingMic ? 'Microphone Input (Live Test)' : 'Microphone Input'}
-            level={levels.mic}
-            muted={!isTestingMic && (!settings.micEnabled || settings.micMuted)}
-            accent="teal"
-          />
-          <AudioMeter
-            label="System / Tab Audio"
-            level={levels.system}
-            muted={!settings.systemAudioEnabled}
-            accent="indigo"
-          />
-        </div>
+        {!stealthMode && (
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <AudioMeter
+              label={isTestingMic ? 'Microphone Input (Live Test)' : 'Microphone Input'}
+              level={levels.mic}
+              muted={!isTestingMic && (!settings.micEnabled || settings.micMuted)}
+              accent="teal"
+            />
+            <AudioMeter
+              label="System / Tab Audio"
+              level={levels.system}
+              muted={!settings.systemAudioEnabled}
+              accent="indigo"
+            />
+          </div>
+        )}
       </div>
 
+      {/* Subtle restore button in Stealth / Clean View mode */}
+      {stealthMode && (
+        <button
+          type="button"
+          onClick={onToggleStealthMode}
+          title="Restore recording controls (G)"
+          className="fixed bottom-4 right-4 z-50 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-white text-xs font-medium shadow-lg cursor-pointer"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          Show UI (G)
+        </button>
+      )}
+
       {/* Right Inspector Settings Panel */}
+      {!stealthMode && (
       <aside className="xl:col-span-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-6">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-3">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Recording Settings</h2>
@@ -1403,6 +1915,7 @@ export function RecorderView({
           )}
         </div>
       </aside>
+      )}
     </div>
   );
 }

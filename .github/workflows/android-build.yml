@@ -8,6 +8,20 @@ on:
     branches: [main]
     paths: ['android/**', 'shared/**']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version name (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
+      build_type:
+        description: 'APK build variant'
+        required: false
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
 
 jobs:
   build-android:
@@ -26,11 +40,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+
+      - name: Accept SDK licenses & install API 35
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Decode release keystore (if configured)
         env:
@@ -41,25 +62,35 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build APK
+      - name: Build downloadable APK
         env:
+          VERSION_NAME: ${{ inputs.version || '1.0.0' }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -f app/release.keystore ]; then
-            ./gradlew assembleRelease --stacktrace
+          set -euo pipefail
+          REQUESTED="${{ inputs.build_type || 'debug' }}"
+          mkdir -p ../dist-android
+          if [ "$REQUESTED" = "release" ] || [ -f app/release.keystore ]; then
+            gradle assembleRelease --no-daemon --stacktrace
+            APK_SRC=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
+            OUT_NAME="SR-Master-v${VERSION_NAME}-android-release.apk"
           else
-            ./gradlew assembleDebug --stacktrace
+            gradle assembleDebug --no-daemon --stacktrace
+            APK_SRC=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+            OUT_NAME="SR-Master-v${VERSION_NAME}-android-debug.apk"
           fi
+          cp "$APK_SRC" "../dist-android/${OUT_NAME}"
+          (cd ../dist-android && sha256sum "${OUT_NAME}" > SHA256SUMS-android.txt)
+          ls -lh ../dist-android
 
-      - name: Upload APK artifact
+      - name: Upload downloadable Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: SR-Master-Android-APK
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/build/outputs/apk/debug/*.apk
-          retention-days: 30
+          path: dist-android/*
+          if-no-files-found: error
+          retention-days: 90

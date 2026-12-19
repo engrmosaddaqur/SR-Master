@@ -1,4 +1,4 @@
-name: Windows EXE Installer Build (SR Master)
+name: Windows EXE Build (SR Master)
 
 on:
   push:
@@ -8,6 +8,12 @@ on:
     branches: [main]
     paths: ['windows/**', 'shared/**']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+        type: string
 
 jobs:
   build-windows:
@@ -25,24 +31,61 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore windows/SRMaster/SRMaster.csproj
 
-      - name: Publish Self-Contained x64 App
-        run: >
-          dotnet publish windows/SRMaster/SRMaster.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -o publish/win-x64
+      - name: Publish self-contained x64 folder (for Installer)
+        shell: pwsh
+        run: |
+          $ver = "${{ inputs.version || '1.0.0' }}"
+          dotnet publish windows/SRMaster/SRMaster.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=$ver `
+            -o publish/win-x64
 
-      - name: Install Inno Setup
+      - name: Publish standalone portable EXE
+        shell: pwsh
+        run: |
+          $ver = "${{ inputs.version || '1.0.0' }}"
+          New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
+          dotnet publish windows/SRMaster/SRMaster.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=$ver `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o publish/portable
+          Copy-Item "publish/portable/SRMaster.exe" "dist-installer/SRMaster-Portable-$ver.exe" -Force
+
+      - name: Install Inno Setup 6
         run: choco install innosetup -y --no-progress
 
-      - name: Build Windows EXE Installer
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows\installer.iss'
+      - name: Build Windows Setup EXE Installer
+        shell: pwsh
+        run: |
+          $ver = "${{ inputs.version || '1.0.0' }}"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" windows\installer.iss
+          Get-FileHash dist-installer\*.exe -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))"
+          } | Out-File -Encoding ascii dist-installer\SHA256SUMS-windows.txt
+          Get-ChildItem dist-installer
 
-      - name: Upload Windows Installer Artifact
+      - name: Upload Windows Installer EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: SR-Master-Windows-Installer
-          path: dist-installer/SRMaster-Setup-*.exe
-          retention-days: 30
+          path: |
+            dist-installer/SRMaster-Setup-*.exe
+            dist-installer/SHA256SUMS-windows.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload Windows Portable EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SR-Master-Windows-Portable
+          path: |
+            dist-installer/SRMaster-Portable-*.exe
+            dist-installer/SHA256SUMS-windows.txt
+          if-no-files-found: error
+          retention-days: 90

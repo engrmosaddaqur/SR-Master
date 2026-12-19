@@ -10,8 +10,16 @@ import {
   type LaserPoint,
   type MediaRecordFull,
   type RecorderStatus,
+  type ZoomState,
 } from '../types';
-import { hitTestAnnotation, renderAnnotationStroke, renderLaserTrail } from '../utils/annotations';
+import {
+  clampZoomCenter,
+  clampZoomLevel,
+  hitTestAnnotation,
+  renderAnnotationStroke,
+  renderLaserTrail,
+  stageToWorldPoint,
+} from '../utils/annotations';
 import { StudioAudioMixer, type AudioMeterLevels } from '../utils/audioMixer';
 import { buildDefaultFileName, selectAudioCodec, selectVideoCodec, triggerDownload } from '../utils/format';
 import { generateAudioThumbnail, generateVideoThumbnail, captureFrameFromElement } from '../utils/mediaTools';
@@ -50,6 +58,11 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const [annotationFilled, setAnnotationFilled] = useState<boolean>(false);
   const [annotations, setAnnotations] = useState<AnnotationStroke[]>([]);
   const [canRedo, setCanRedo] = useState(false);
+
+  // Smooth zoom & pan state (rendered straight into compositor video & idle preview)
+  const [zoom, setZoomState] = useState<ZoomState>({ level: 1, centerX: 0.5, centerY: 0.5 });
+  const targetZoomRef = useRef<ZoomState>({ level: 1, centerX: 0.5, centerY: 0.5 });
+  const renderZoomRef = useRef<ZoomState>({ level: 1, centerX: 0.5, centerY: 0.5 });
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hiddenScreenVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -197,6 +210,60 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       { x: normX, y: normY, createdAt: now },
     ];
   }, []);
+
+  const applyZoom = useCallback((nextLevel: number, cx: number, cy: number) => {
+    const level = clampZoomLevel(nextLevel);
+    const clamped = clampZoomCenter(cx, cy, level);
+    const next: ZoomState = { level, centerX: clamped.x, centerY: clamped.y };
+    targetZoomRef.current = next;
+    setZoomState(next);
+  }, []);
+
+  const setZoom = useCallback(
+    (level: number, center?: { x: number; y: number }) => {
+      const cur = targetZoomRef.current;
+      applyZoom(level, center ? center.x : cur.centerX, center ? center.y : cur.centerY);
+    },
+    [applyZoom]
+  );
+
+  const zoomInAt = useCallback(
+    (stageX = 0.5, stageY = 0.5, step = 0.5) => {
+      const cur = targetZoomRef.current;
+      const worldPt = stageToWorldPoint(stageX, stageY, cur.level, cur.centerX, cur.centerY);
+      const nextLevel = clampZoomLevel(cur.level + step);
+      // Keep the clicked/hovered world point anchored at the same stage position while zooming
+      const nextCx = worldPt.x - (stageX - 0.5) / nextLevel;
+      const nextCy = worldPt.y - (stageY - 0.5) / nextLevel;
+      applyZoom(nextLevel, nextCx, nextCy);
+    },
+    [applyZoom]
+  );
+
+  const zoomOutAt = useCallback(
+    (stageX = 0.5, stageY = 0.5, step = 0.5) => {
+      const cur = targetZoomRef.current;
+      const worldPt = stageToWorldPoint(stageX, stageY, cur.level, cur.centerX, cur.centerY);
+      const nextLevel = clampZoomLevel(cur.level - step);
+      const nextCx = nextLevel <= 1 ? 0.5 : worldPt.x - (stageX - 0.5) / nextLevel;
+      const nextCy = nextLevel <= 1 ? 0.5 : worldPt.y - (stageY - 0.5) / nextLevel;
+      applyZoom(nextLevel, nextCx, nextCy);
+    },
+    [applyZoom]
+  );
+
+  const panZoomBy = useCallback(
+    (deltaStageX: number, deltaStageY: number) => {
+      const cur = targetZoomRef.current;
+      if (cur.level <= 1) return;
+      applyZoom(cur.level, cur.centerX - deltaStageX / cur.level, cur.centerY - deltaStageY / cur.level);
+    },
+    [applyZoom]
+  );
+
+  const resetZoom = useCallback(() => {
+    applyZoom(1, 0.5, 0.5);
+  }, [applyZoom]);
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') return;
@@ -398,6 +465,9 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     }
     ripplesRef.current = [];
     laserPointsRef.current = [];
+    targetZoomRef.current = { level: 1, centerX: 0.5, centerY: 0.5 };
+    renderZoomRef.current = { level: 1, centerX: 0.5, centerY: 0.5 };
+    setZoomState({ level: 1, centerX: 0.5, centerY: 0.5 });
     setRecordedBytes(0);
     setActiveInfo(null);
   }, [clearTimers, releaseWakeLock, stopMeterLoop]);
@@ -428,6 +498,31 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       const screenVid = hiddenScreenVideoRef.current;
       ctx.fillStyle = '#111318';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Smooth exponential interpolation toward target zoom/pan viewport
+      const targetZ = targetZoomRef.current;
+      const curZ = renderZoomRef.current;
+      const lerp = 0.22;
+      const nextLevel =
+        Math.abs(targetZ.level - curZ.level) < 0.003 ? targetZ.level : curZ.level + (targetZ.level - curZ.level) * lerp;
+      const nextCx =
+        Math.abs(targetZ.centerX - curZ.centerX) < 0.0005
+          ? targetZ.centerX
+          : curZ.centerX + (targetZ.centerX - curZ.centerX) * lerp;
+      const nextCy =
+        Math.abs(targetZ.centerY - curZ.centerY) < 0.0005
+          ? targetZ.centerY
+          : curZ.centerY + (targetZ.centerY - curZ.centerY) * lerp;
+      const clampedCenter = clampZoomCenter(nextCx, nextCy, nextLevel);
+      renderZoomRef.current = { level: nextLevel, centerX: clampedCenter.x, centerY: clampedCenter.y };
+
+      // World-space transform zooms screen + annotations + laser + click ripples smoothly together
+      ctx.save();
+      if (nextLevel > 1.001) {
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.scale(nextLevel, nextLevel);
+        ctx.translate(-clampedCenter.x * canvas.width, -clampedCenter.y * canvas.height);
+      }
 
       if (screenVid && screenVid.readyState >= 2) {
         const vw = screenVid.videoWidth || canvas.width;
@@ -469,6 +564,9 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           ctx.restore();
         }
       }
+
+      // Restore before webcam overlay so teacher camera stays crisp and un-zoomed
+      ctx.restore();
 
       // Webcam overlay
       const camVid = hiddenCamVideoRef.current;
@@ -815,10 +913,16 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
       let displayStream: MediaStream;
       try {
-        displayStream = await navigator.mediaDevices.getDisplayMedia({
+        // Request the browser picker to exclude SR Master's own tab so recording controls stay out of the video
+        const displayMediaOpts = {
           video: videoConstraint,
           audio: s.systemAudioEnabled,
-        });
+          selfBrowserSurface: 'exclude',
+          preferCurrentTab: false,
+          surfaceSwitching: 'include',
+          monitorTypeSurfaces: 'include',
+        } as DisplayMediaStreamOptions;
+        displayStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOpts);
       } catch (err) {
         if (err instanceof Error && err.name === 'NotAllowedError') {
           onError('Screen capture permission was cancelled or denied.');
@@ -826,6 +930,11 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           onError('Unable to start screen capture. Make sure a display or window is available.');
         }
         return;
+      }
+
+      const capturedSurface = (displayStream.getVideoTracks()[0]?.getSettings() as MediaTrackSettings & { displaySurface?: string })?.displaySurface;
+      if (capturedSurface === 'monitor') {
+        onNotice('Recording entire display — switch apps, press G to hide controls, or open Mini Bar.');
       }
 
       screenStreamRef.current = displayStream;
@@ -1066,6 +1175,12 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     clearAnnotations,
     pushLaserPoint,
     laserPointsRef,
+    zoom,
+    setZoom,
+    zoomInAt,
+    zoomOutAt,
+    panZoomBy,
+    resetZoom,
     registerCanvasClick,
     startRecording,
     pauseRecording,

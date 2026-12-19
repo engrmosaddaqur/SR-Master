@@ -114,6 +114,7 @@ export default function App() {
   const [previewRecord, setPreviewRecord] = useState<MediaRecordFull | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MediaRecordMeta | null>(null);
   const [toolsRecordId, setToolsRecordId] = useState<string | null>(null);
+  const [stealthMode, setStealthMode] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Apply Tailwind v4 `.dark` class cleanly to document root
@@ -526,9 +527,12 @@ export default function App() {
   const currentNav = NAV_ITEMS.find((n) => n.id === view) || NAV_ITEMS[0];
   const activeCodec = selectVideoCodec(settings.preferredFormat);
 
+  const hideShell = stealthMode && view === 'recorder';
+
   return (
     <div className="min-h-screen flex bg-[#F4F6F9] dark:bg-[#111318] text-slate-900 dark:text-[#F4F5F7] transition-colors">
       {/* Desktop Left Sidebar */}
+      {!hideShell && (
       <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] z-20">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200 dark:border-white/10">
           <img
@@ -567,10 +571,12 @@ export default function App() {
           <div className="mt-0.5">by Mosaddaq</div>
         </div>
       </aside>
+      )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
+      <div className={`flex-1 flex flex-col min-w-0 ${hideShell ? '' : 'lg:pl-60'}`}>
         {/* Top Header */}
+        {!hideShell && (
         <header className="sticky top-0 z-10 h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#191D24]/90 backdrop-blur-md flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <img
@@ -608,9 +614,10 @@ export default function App() {
             </button>
           </div>
         </header>
+        )}
 
         {/* Active View Workspace */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-12 max-w-[1400px] w-full mx-auto">
+        <main className={`flex-1 w-full mx-auto ${hideShell ? 'p-3 max-w-none flex flex-col justify-center' : 'px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-12 max-w-[1400px]'}`}>
           {view === 'home' && (
             <HomeView
               settings={settings}
@@ -659,6 +666,15 @@ export default function App() {
               onClearAnnotations={recorder.clearAnnotations}
               onPushLaserPoint={recorder.pushLaserPoint}
               laserPointsRef={recorder.laserPointsRef}
+              zoom={recorder.zoom}
+              onSetZoom={recorder.setZoom}
+              onZoomInAt={recorder.zoomInAt}
+              onZoomOutAt={recorder.zoomOutAt}
+              onPanZoomBy={recorder.panZoomBy}
+              onResetZoom={recorder.resetZoom}
+              stealthMode={stealthMode}
+              onToggleStealthMode={() => setStealthMode((prev) => !prev)}
+              onNotice={onNotice}
               onCanvasClick={recorder.registerCanvasClick}
               onStartRecording={(mode) => void recorder.startRecording(mode)}
               onPauseRecording={recorder.pauseRecording}
@@ -743,6 +759,7 @@ export default function App() {
         </main>
 
         {/* Desktop Compact Bottom Bar (Real State Only) */}
+        {!hideShell && (
         <footer className="hidden lg:flex h-9 px-8 border-t border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] items-center justify-between text-[11px] text-slate-500 dark:text-[#A3AAB5]">
           <div className="flex items-center gap-3 tabular-nums">
             <span>
@@ -765,9 +782,11 @@ export default function App() {
             <span>{activeCodec.label}</span>
           </div>
         </footer>
+        )}
       </div>
 
       {/* Android-Style Mobile Bottom Navigation */}
+      {!hideShell && (
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-20 h-16 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#191D24]/95 backdrop-blur-md grid grid-cols-5">
         {MOBILE_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -787,6 +806,7 @@ export default function App() {
           );
         })}
       </nav>
+      )}
 
       {/* Media Playback / Inspection Modal */}
       <MediaPreviewModal
@@ -834,8 +854,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Toast Notifications */}
-      {toasts.length > 0 && (
+      {/* Toast Notifications (suppressed in stealth mode so they never clutter clean capture) */}
+      {!hideShell && toasts.length > 0 && (
         <div className="fixed bottom-20 lg:bottom-12 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)]">
           {toasts.map((t) => (
             <div

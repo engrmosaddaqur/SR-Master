@@ -1,0 +1,7 @@
+<resources>
+    <color name="sr_background">#111318</color>
+    <color name="sr_surface">#191D24</color>
+    <color name="sr_accent">#6C63FF</color>
+    <color name="sr_teal">#00C9A7</color>
+    <color name="sr_rec">#FF4545</color>
+</resources>

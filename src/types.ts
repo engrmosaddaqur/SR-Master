@@ -31,6 +31,7 @@ export interface CropRegion {
 
 export type AnnotationTool =
   | 'pointer'
+  | 'zoom'
   | 'laser'
   | 'pen'
   | 'pencil'
@@ -50,7 +51,7 @@ export interface AnnotationPoint {
 
 export interface AnnotationStroke {
   id: string;
-  tool: Exclude<AnnotationTool, 'pointer' | 'eraser' | 'laser'>;
+  tool: Exclude<AnnotationTool, 'pointer' | 'eraser' | 'laser' | 'zoom'>;
   color: string;
   size: number; // 1 = thin, 2 = medium, 3 = thick, 4 = extra thick
   filled?: boolean;
@@ -62,6 +63,12 @@ export interface LaserPoint {
   x: number; // 0..1 normalized
   y: number;
   createdAt: number;
+}
+
+export interface ZoomState {
+  level: number; // 1.0 to 4.0
+  centerX: number; // 0..1 normalized viewport center
+  centerY: number; // 0..1 normalized viewport center
 }
 
 export interface WebcamOverlayConfig {

@@ -1,0 +1,27 @@
+{
+  "product": "SR Master",
+  "developer": "Mosaddaq",
+  "version": "1.0.0",
+  "colors": {
+    "dark": {
+      "background": "#111318",
+      "sidebar": "#191D24",
+      "panel": "#222833",
+      "primaryAccent": "#6C63FF",
+      "secondaryAccent": "#00C9A7",
+      "text": "#F4F5F7",
+      "secondaryText": "#A3AAB5",
+      "recordingIndicator": "#FF4545"
+    },
+    "light": {
+      "background": "#F4F6F9",
+      "sidebar": "#FFFFFF",
+      "panel": "#EAEFF5",
+      "primaryAccent": "#5B52EE",
+      "secondaryAccent": "#009E82",
+      "text": "#111318",
+      "secondaryText": "#5A6475",
+      "recordingIndicator": "#E03131"
+    }
+  }
+}

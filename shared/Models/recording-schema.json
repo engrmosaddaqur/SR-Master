@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SRMasterRecordingMetadata",
+  "type": "object",
+  "required": ["id", "kind", "name", "mimeType", "size", "duration", "createdAt"],
+  "properties": {
+    "id": { "type": "string" },
+    "kind": { "enum": ["video", "audio", "screenshot"] },
+    "name": { "type": "string", "minLength": 1 },
+    "mimeType": { "type": "string" },
+    "extension": { "type": "string" },
+    "size": { "type": "integer", "minimum": 0 },
+    "duration": { "type": "number", "minimum": 0 },
+    "width": { "type": "integer", "minimum": 0 },
+    "height": { "type": "integer", "minimum": 0 },
+    "fps": { "type": "number" },
+    "hasAudio": { "type": "boolean" },
+    "createdAt": { "type": "integer" },
+    "sourceLabel": { "type": "string" }
+  }
+}
