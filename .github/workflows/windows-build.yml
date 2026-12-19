@@ -1,0 +1,48 @@
+name: Windows EXE Installer Build (SR Master)
+
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', 'shared/**', '.github/workflows/windows-build.yml']
+  pull_request:
+    branches: [main]
+    paths: ['windows/**', 'shared/**']
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore windows/SRMaster/SRMaster.csproj
+
+      - name: Publish Self-Contained x64 App
+        run: >
+          dotnet publish windows/SRMaster/SRMaster.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o publish/win-x64
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Windows EXE Installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows\installer.iss'
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SR-Master-Windows-Installer
+          path: dist-installer/SRMaster-Setup-*.exe
+          retention-days: 30

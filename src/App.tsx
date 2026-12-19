@@ -1,0 +1,625 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Camera,
+  Code2,
+  FolderOpen,
+  Home,
+  Info,
+  Mic,
+  Monitor,
+  Moon,
+  Scissors,
+  Settings,
+  Square,
+  Sun,
+  X,
+} from 'lucide-react';
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type AppView,
+  type MediaRecordFull,
+  type MediaRecordMeta,
+  type ScreenshotFormat,
+  type StorageSummary,
+} from './types';
+import { useStudioRecorder } from './hooks/useStudioRecorder';
+import {
+  deleteMediaRecord,
+  getMediaRecord,
+  getStorageSummary,
+  listMediaMeta,
+  renameMediaRecord,
+  saveMediaRecord,
+} from './utils/db';
+import {
+  buildDefaultFileName,
+  formatBytes,
+  formatDuration,
+  loadSettings,
+  matchesHotkey,
+  persistSettings,
+  selectVideoCodec,
+  triggerDownload,
+} from './utils/format';
+import { captureOneShotScreenshot } from './utils/mediaTools';
+import { HomeView } from './components/HomeView';
+import { RecorderView } from './components/RecorderView';
+import { AudioRecorderView } from './components/AudioRecorderView';
+import { ScreenshotView } from './components/ScreenshotView';
+import { LibraryView } from './components/LibraryView';
+import { ToolsView } from './components/ToolsView';
+import { BlueprintsView } from './components/BlueprintsView';
+import { SettingsView } from './components/SettingsView';
+import { AboutView } from './components/AboutView';
+import { MediaPreviewModal } from './components/MediaPreviewModal';
+
+const APP_ICON_SRC = '/src/assets/images/sr_master_app_icon_1797699405074.jpg';
+
+const NAV_ITEMS: { id: AppView; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'recorder', label: 'Screen Recorder', icon: Monitor },
+  { id: 'audio', label: 'Audio Recorder', icon: Mic },
+  { id: 'screenshot', label: 'Screenshot', icon: Camera },
+  { id: 'library', label: 'Video Library', icon: FolderOpen },
+  { id: 'tools', label: 'Video Tools', icon: Scissors },
+  { id: 'blueprints', label: 'Builds & CI', icon: Code2 },
+  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'about', label: 'About', icon: Info },
+];
+
+const MOBILE_TABS: { id: AppView; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'recorder', label: 'Record', icon: Monitor },
+  { id: 'library', label: 'Videos', icon: FolderOpen },
+  { id: 'tools', label: 'Tools', icon: Scissors },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+interface ToastMessage {
+  id: number;
+  kind: 'error' | 'notice';
+  text: string;
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const saved = loadSettings();
+    if (!saved) return DEFAULT_SETTINGS;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      webcam: { ...DEFAULT_SETTINGS.webcam, ...(saved.webcam || {}) },
+      hotkeys: { ...DEFAULT_SETTINGS.hotkeys, ...(saved.hotkeys || {}) },
+    };
+  });
+
+  const [view, setView] = useState<AppView>('home');
+  const [records, setRecords] = useState<MediaRecordMeta[]>([]);
+  const [storage, setStorage] = useState<StorageSummary>({
+    usedBytes: 0,
+    quotaBytes: 0,
+    libraryBytes: 0,
+    videoCount: 0,
+    audioCount: 0,
+    screenshotCount: 0,
+  });
+  const [previewRecord, setPreviewRecord] = useState<MediaRecordFull | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MediaRecordMeta | null>(null);
+  const [toolsRecordId, setToolsRecordId] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Apply Tailwind v4 `.dark` class cleanly to document root
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    persistSettings(settings);
+  }, [settings]);
+
+  const pushToast = useCallback((kind: 'error' | 'notice', text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, kind === 'error' ? 5200 : 3400);
+  }, []);
+
+  const onError = useCallback((msg: string) => pushToast('error', msg), [pushToast]);
+  const onNotice = useCallback((msg: string) => pushToast('notice', msg), [pushToast]);
+
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const items = await listMediaMeta();
+      setRecords(items);
+      const summary = await getStorageSummary(items);
+      setStorage(summary);
+    } catch {
+      // IndexedDB unavailable in restricted mode
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  const handleMediaSaved = useCallback(
+    async (record: MediaRecordFull) => {
+      await saveMediaRecord(record);
+      await refreshLibrary();
+    },
+    [refreshLibrary]
+  );
+
+  const recorder = useStudioRecorder({
+    settings,
+    onMediaSaved: handleMediaSaved,
+    onError,
+    onNotice,
+  });
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const updateWebcam = useCallback((patch: Partial<AppSettings['webcam']>) => {
+    setSettings((prev) => ({ ...prev, webcam: { ...prev.webcam, ...patch } }));
+  }, []);
+
+  const updateHotkeys = useCallback((patch: Partial<AppSettings['hotkeys']>) => {
+    setSettings((prev) => ({ ...prev, hotkeys: { ...prev.hotkeys, ...patch } }));
+  }, []);
+
+  const resetDefaults = useCallback(() => {
+    setSettings(DEFAULT_SETTINGS);
+    onNotice('Settings reset to SR Master defaults.');
+  }, [onNotice]);
+
+  const handleTakeScreenshot = useCallback(
+    async (format: ScreenshotFormat) => {
+      try {
+        const result = await captureOneShotScreenshot(format, settings.screenshotQuality);
+        const name = buildDefaultFileName(settings.fileNamePrefix, 'screenshot');
+        await handleMediaSaved({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'screenshot',
+          name,
+          mimeType: format === 'jpg' ? 'image/jpeg' : 'image/png',
+          extension: format,
+          size: result.blob.size,
+          duration: 0,
+          width: result.width,
+          height: result.height,
+          createdAt: Date.now(),
+          thumbnailDataUrl: result.thumbnailDataUrl,
+          sourceLabel: result.sourceLabel,
+          blob: result.blob,
+        });
+        onNotice(`Saved screenshot "${name}.${format}".`);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          onError('Screenshot permission was cancelled.');
+        } else {
+          onError(err instanceof Error ? err.message : 'Screenshot capture failed.');
+        }
+      }
+    },
+    [handleMediaSaved, onError, onNotice, settings.fileNamePrefix, settings.screenshotQuality]
+  );
+
+  // Focused studio hotkeys
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (matchesHotkey(e, settings.hotkeys.startStop)) {
+        e.preventDefault();
+        if (recorder.status === 'idle') {
+          setView('recorder');
+          void recorder.startRecording('screen');
+        } else {
+          recorder.stopRecording();
+        }
+      } else if (matchesHotkey(e, settings.hotkeys.pauseResume)) {
+        e.preventDefault();
+        if (recorder.status === 'recording') recorder.pauseRecording();
+        else if (recorder.status === 'paused') recorder.resumeRecording();
+      } else if (matchesHotkey(e, settings.hotkeys.screenshot)) {
+        e.preventDefault();
+        if (recorder.status === 'recording' || recorder.status === 'paused') {
+          void recorder.captureSnapshotFromActive();
+        } else {
+          void handleTakeScreenshot(settings.defaultScreenshotFormat);
+        }
+      } else if (matchesHotkey(e, settings.hotkeys.muteMic)) {
+        e.preventDefault();
+        updateSettings({ micMuted: !settings.micMuted });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleTakeScreenshot,
+    recorder,
+    settings.defaultScreenshotFormat,
+    settings.hotkeys,
+    settings.micMuted,
+    updateSettings,
+  ]);
+
+  const handleOpenRecord = useCallback(
+    async (meta: MediaRecordMeta) => {
+      try {
+        const full = await getMediaRecord(meta.id);
+        if (!full) {
+          onError('Media file could not be loaded from local storage.');
+          return;
+        }
+        setPreviewRecord(full);
+      } catch {
+        onError('Failed to open media file.');
+      }
+    },
+    [onError]
+  );
+
+  const handleDownloadRecord = useCallback(
+    async (meta: MediaRecordMeta) => {
+      try {
+        const full = await getMediaRecord(meta.id);
+        if (!full) {
+          onError('Media file not found.');
+          return;
+        }
+        triggerDownload(full.blob, `${full.name}.${full.extension}`);
+      } catch {
+        onError('Failed to export file.');
+      }
+    },
+    [onError]
+  );
+
+  const handleRenameRecord = useCallback(
+    async (id: string, newName: string) => {
+      try {
+        await renameMediaRecord(id, newName);
+        await refreshLibrary();
+        setPreviewRecord((prev) => (prev && prev.id === id ? { ...prev, name: newName } : prev));
+        onNotice(`Renamed to "${newName}".`);
+      } catch {
+        onError('Failed to rename file.');
+      }
+    },
+    [onError, onNotice, refreshLibrary]
+  );
+
+  const confirmDelete = useCallback(async () => {
+    if (!deleteTarget) return;
+    const name = deleteTarget.name;
+    try {
+      await deleteMediaRecord(deleteTarget.id);
+      setDeleteTarget(null);
+      await refreshLibrary();
+      onNotice(`Deleted "${name}".`);
+    } catch {
+      onError('Failed to delete file.');
+    }
+  }, [deleteTarget, onError, onNotice, refreshLibrary]);
+
+  const handleEditInTools = useCallback((meta: MediaRecordMeta) => {
+    setToolsRecordId(meta.id);
+    setView('tools');
+  }, []);
+
+  const currentNav = NAV_ITEMS.find((n) => n.id === view) || NAV_ITEMS[0];
+  const activeCodec = selectVideoCodec(settings.preferredFormat);
+
+  return (
+    <div className="min-h-screen flex bg-[#F4F6F9] dark:bg-[#111318] text-slate-900 dark:text-[#F4F5F7] transition-colors">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] z-20">
+        <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200 dark:border-white/10">
+          <img
+            src={APP_ICON_SRC}
+            alt="SR Master logo"
+            referrerPolicy="no-referrer"
+            className="w-8 h-8 rounded-lg object-cover shrink-0"
+          />
+          <span className="font-bold tracking-tight text-base whitespace-nowrap">SR Master</span>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setView(item.id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[#6C63FF] text-white'
+                    : 'text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-[#A3AAB5]">
+          <div className="font-medium text-slate-700 dark:text-[#F4F5F7]">SR Master v1.0.0</div>
+          <div className="mt-0.5">by Mosaddaq</div>
+        </div>
+      </aside>
+
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
+        {/* Top Header */}
+        <header className="sticky top-0 z-10 h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#191D24]/90 backdrop-blur-md flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={APP_ICON_SRC}
+              alt="SR Master"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-lg lg:hidden shrink-0"
+            />
+            <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">{currentNav.label}</h1>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {(recorder.status === 'recording' || recorder.status === 'paused') && (
+              <div className="flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full bg-[#FF4545]/15 text-[#FF4545] text-xs font-semibold">
+                <span className={`w-2 h-2 rounded-full ${recorder.status === 'recording' ? 'bg-[#FF4545] animate-pulse' : 'bg-amber-400'}`} />
+                <span className="font-mono tabular-nums">{formatDuration(recorder.elapsedSeconds)}</span>
+                <button
+                  type="button"
+                  onClick={recorder.stopRecording}
+                  aria-label="Stop recording"
+                  className="p-1.5 rounded-full bg-[#FF4545] text-white hover:bg-[#E03636] cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
+              aria-label="Toggle color theme"
+              className="p-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7] cursor-pointer"
+            >
+              {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Active View Workspace */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-12 max-w-[1400px] w-full mx-auto">
+          {view === 'home' && (
+            <HomeView
+              settings={settings}
+              records={records}
+              storage={storage}
+              onNavigate={setView}
+              onQuickRecord={() => setView('recorder')}
+              onQuickScreenshot={() => void handleTakeScreenshot(settings.defaultScreenshotFormat)}
+              onOpenRecord={(r) => void handleOpenRecord(r)}
+            />
+          )}
+
+          {view === 'recorder' && (
+            <RecorderView
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              onUpdateWebcam={updateWebcam}
+              status={recorder.status}
+              countdownRemaining={recorder.countdownRemaining}
+              elapsedSeconds={recorder.elapsedSeconds}
+              levels={recorder.levels}
+              activeInfo={recorder.activeInfo}
+              audioDevices={recorder.audioDevices}
+              videoDevices={recorder.videoDevices}
+              webcamPreviewStream={recorder.webcamPreviewStream}
+              previewCanvasRef={recorder.previewCanvasRef}
+              onStartRecording={(mode) => void recorder.startRecording(mode)}
+              onPauseRecording={recorder.pauseRecording}
+              onResumeRecording={recorder.resumeRecording}
+              onStopRecording={recorder.stopRecording}
+              onSnapshotActive={() => void recorder.captureSnapshotFromActive()}
+            />
+          )}
+
+          {view === 'audio' && (
+            <AudioRecorderView
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              status={recorder.status}
+              countdownRemaining={recorder.countdownRemaining}
+              elapsedSeconds={recorder.elapsedSeconds}
+              levels={recorder.levels}
+              audioDevices={recorder.audioDevices}
+              records={records}
+              onStartRecording={(mode) => void recorder.startRecording(mode)}
+              onPauseRecording={recorder.pauseRecording}
+              onResumeRecording={recorder.resumeRecording}
+              onStopRecording={recorder.stopRecording}
+              onOpenRecord={(r) => void handleOpenRecord(r)}
+            />
+          )}
+
+          {view === 'screenshot' && (
+            <ScreenshotView
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              records={records}
+              onTakeScreenshot={handleTakeScreenshot}
+              onOpenRecord={(r) => void handleOpenRecord(r)}
+              onDownloadRecord={(r) => void handleDownloadRecord(r)}
+              onDeleteRecord={(r) => setDeleteTarget(r)}
+            />
+          )}
+
+          {view === 'library' && (
+            <LibraryView
+              records={records}
+              onOpenRecord={(r) => void handleOpenRecord(r)}
+              onDownloadRecord={(r) => void handleDownloadRecord(r)}
+              onRenameRecord={handleRenameRecord}
+              onDeleteRecord={(r) => setDeleteTarget(r)}
+              onEditInTools={handleEditInTools}
+              onGoRecord={() => setView('recorder')}
+            />
+          )}
+
+          {view === 'tools' && (
+            <ToolsView
+              settings={settings}
+              records={records}
+              initialRecordId={toolsRecordId}
+              onMediaSaved={handleMediaSaved}
+              onError={onError}
+              onNotice={onNotice}
+            />
+          )}
+
+          {view === 'blueprints' && <BlueprintsView onNotice={onNotice} onError={onError} />}
+
+          {view === 'settings' && (
+            <SettingsView
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              onUpdateHotkeys={updateHotkeys}
+              onResetDefaults={resetDefaults}
+            />
+          )}
+
+          {view === 'about' && <AboutView />}
+        </main>
+
+        {/* Desktop Compact Bottom Bar (Real State Only) */}
+        <footer className="hidden lg:flex h-9 px-8 border-t border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] items-center justify-between text-[11px] text-slate-500 dark:text-[#A3AAB5]">
+          <div className="flex items-center gap-3 tabular-nums">
+            <span>
+              {recorder.status === 'recording'
+                ? 'Recording active'
+                : recorder.status === 'paused'
+                  ? 'Recording paused'
+                  : recorder.status === 'countdown'
+                    ? 'Starting countdown'
+                    : recorder.status === 'saving'
+                      ? 'Saving file'
+                      : 'Ready'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono">{formatBytes(storage.libraryBytes)} saved locally</span>
+          </div>
+          <div className="flex items-center gap-3 font-mono tabular-nums">
+            <span>{settings.resolution.toUpperCase()} / {settings.frameRate} FPS</span>
+            <span aria-hidden="true">·</span>
+            <span>{activeCodec.label}</span>
+          </div>
+        </footer>
+      </div>
+
+      {/* Android-Style Mobile Bottom Navigation */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-20 h-16 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#191D24]/95 backdrop-blur-md grid grid-cols-5">
+        {MOBILE_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = view === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setView(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium cursor-pointer ${
+                active ? 'text-[#6C63FF]' : 'text-slate-500 dark:text-[#A3AAB5]'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Media Playback / Inspection Modal */}
+      <MediaPreviewModal
+        record={previewRecord}
+        onClose={() => setPreviewRecord(null)}
+        onDownload={(r) => void handleDownloadRecord(r)}
+        onRename={handleRenameRecord}
+        onDelete={(r) => setDeleteTarget(r)}
+        onEditInTools={handleEditInTools}
+      />
+
+      {/* Delete Confirmation Dialog */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-slate-900 dark:text-[#F4F5F7]">Delete Recording?</h3>
+            <p className="text-sm text-slate-600 dark:text-[#A3AAB5]">
+              Are you sure you want to permanently remove <strong className="text-slate-900 dark:text-[#F4F5F7]">{deleteTarget.name}</strong> from your local library?
+            </p>
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-[#222833] text-xs font-medium text-slate-800 dark:text-[#F4F5F7] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmDelete()}
+                className="px-4 py-2 rounded-xl bg-[#FF4545] hover:bg-[#E03636] text-white text-xs font-semibold cursor-pointer"
+              >
+                Delete Permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notifications */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-20 lg:bottom-12 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)]">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`rounded-xl border px-4 py-3 text-xs font-medium shadow-lg flex items-start justify-between gap-3 ${
+                t.kind === 'error'
+                  ? 'bg-red-950/95 border-red-500/40 text-red-100'
+                  : 'bg-[#191D24] border-white/15 text-[#F4F5F7]'
+              }`}
+            >
+              <span>{t.text}</span>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
+                className="opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

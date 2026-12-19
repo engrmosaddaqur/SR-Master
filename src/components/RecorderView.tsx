@@ -1,0 +1,591 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AppWindow,
+  Camera,
+  Circle,
+  Globe,
+  Mic,
+  MicOff,
+  Monitor,
+  Pause,
+  Play,
+  Square,
+  Video,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  RESOLUTION_MAP,
+  VIDEO_BITRATE_MAP,
+  type ActiveCaptureInfo,
+  type AppSettings,
+  type CaptureMode,
+  type CountdownOption,
+  type FrameRatePreset,
+  type RecorderStatus,
+  type ResolutionPreset,
+  type VideoQualityPreset,
+} from '../types';
+import type { AudioMeterLevels } from '../utils/audioMixer';
+import { formatDuration, selectVideoCodec } from '../utils/format';
+import { AudioMeter } from './AudioMeter';
+
+interface RecorderViewProps {
+  settings: AppSettings;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onUpdateWebcam: (patch: Partial<AppSettings['webcam']>) => void;
+  status: RecorderStatus;
+  countdownRemaining: number;
+  elapsedSeconds: number;
+  levels: AudioMeterLevels;
+  activeInfo: ActiveCaptureInfo | null;
+  audioDevices: MediaDeviceInfo[];
+  videoDevices: MediaDeviceInfo[];
+  webcamPreviewStream: MediaStream | null;
+  previewCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  onStartRecording: (mode: CaptureMode) => void;
+  onPauseRecording: () => void;
+  onResumeRecording: () => void;
+  onStopRecording: () => void;
+  onSnapshotActive: () => void;
+}
+
+export function RecorderView({
+  settings,
+  onUpdateSettings,
+  onUpdateWebcam,
+  status,
+  countdownRemaining,
+  elapsedSeconds,
+  levels,
+  activeInfo,
+  audioDevices,
+  videoDevices,
+  webcamPreviewStream,
+  previewCanvasRef,
+  onStartRecording,
+  onPauseRecording,
+  onResumeRecording,
+  onStopRecording,
+  onSnapshotActive,
+}: RecorderViewProps) {
+  const [captureMode, setCaptureMode] = useState<CaptureMode>('screen');
+  const [isDraggingCam, setIsDraggingCam] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const isActive = status === 'recording' || status === 'paused' || status === 'countdown' || status === 'saving';
+  const codec = selectVideoCodec(settings.preferredFormat);
+
+  useEffect(() => {
+    const vid = webcamVideoRef.current;
+    if (!vid) return;
+    if (webcamPreviewStream) {
+      vid.srcObject = webcamPreviewStream;
+      void vid.play().catch(() => {});
+    } else {
+      vid.srcObject = null;
+    }
+  }, [webcamPreviewStream]);
+
+  // Drag webcam overlay position smoothly inside preview frame
+  useEffect(() => {
+    if (!isDraggingCam) return;
+    const onMove = (e: PointerEvent) => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      const x = Math.max(0.1, Math.min(0.9, (e.clientX - rect.left) / Math.max(rect.width, 1)));
+      const y = Math.max(0.12, Math.min(0.88, (e.clientY - rect.top) / Math.max(rect.height, 1)));
+      onUpdateWebcam({ xPercent: x, yPercent: y });
+    };
+    const onUp = () => setIsDraggingCam(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [isDraggingCam, onUpdateWebcam]);
+
+  const modes: { id: CaptureMode; label: string; icon: typeof Monitor; hint: string }[] = [
+    { id: 'screen', label: 'Full Display', icon: Monitor, hint: 'Entire monitor' },
+    { id: 'window', label: 'App Window', icon: AppWindow, hint: 'Single program' },
+    { id: 'tab', label: 'Browser Tab', icon: Globe, hint: 'Includes tab audio' },
+  ];
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Main Studio Preview & Controls */}
+      <div className="xl:col-span-8 space-y-5">
+        {/* Capture Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10">
+            {modes.map((m) => {
+              const Icon = m.icon;
+              const selected = captureMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={isActive}
+                  onClick={() => setCaptureMode(m.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                    selected
+                      ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
+                      : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="text-xs text-slate-500 dark:text-[#A3AAB5] font-mono tabular-nums">
+            {activeInfo
+              ? `${activeInfo.width}×${activeInfo.height} · ${activeInfo.fps} FPS`
+              : `${RESOLUTION_MAP[settings.resolution].width}×${RESOLUTION_MAP[settings.resolution].height} · ${settings.frameRate} FPS`}
+          </div>
+        </div>
+
+        {/* Live Preview Stage */}
+        <div
+          ref={stageRef}
+          className="relative aspect-video w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 bg-[#0D0F14] select-none"
+        >
+          {/* Real compositor canvas shown while capturing */}
+          <canvas
+            ref={previewCanvasRef}
+            className={`w-full h-full object-contain ${isActive ? 'block' : 'hidden'}`}
+          />
+
+          {/* Idle preview placeholder with real draggable webcam preview when enabled */}
+          {!isActive && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
+              <div className="w-16 h-16 rounded-2xl bg-[#191D24] border border-white/10 flex items-center justify-center text-[#6C63FF] mb-4">
+                {captureMode === 'window' ? (
+                  <AppWindow className="w-7 h-7" />
+                ) : captureMode === 'tab' ? (
+                  <Globe className="w-7 h-7" />
+                ) : (
+                  <Monitor className="w-7 h-7" />
+                )}
+              </div>
+              <h2 className="text-lg font-semibold text-[#F4F5F7]">
+                Ready to capture {captureMode === 'window' ? 'a window' : captureMode === 'tab' ? 'a browser tab' : 'your screen'}
+              </h2>
+              <p className="mt-1.5 text-sm text-[#A3AAB5] max-w-md">
+                Click Start Recording to grant screen capture consent. Enable system audio in the browser dialog to mix internal audio with your microphone.
+              </p>
+              <div className="mt-4 text-xs text-[#A3AAB5] font-mono tabular-nums">
+                Shortcut: {settings.hotkeys.startStop}
+              </div>
+            </div>
+          )}
+
+          {/* Idle webcam live draggable preview */}
+          {!isActive && settings.webcam.enabled && webcamPreviewStream && (
+            <div
+              onPointerDown={() => setIsDraggingCam(true)}
+              title="Drag to position webcam overlay"
+              style={{
+                width: `${settings.webcam.sizePercent}%`,
+                left: `${settings.webcam.xPercent * 100}%`,
+                top: `${settings.webcam.yPercent * 100}%`,
+                transform: 'translate(-50%, -50%)',
+                aspectRatio: settings.webcam.shape === 'circle' ? '1 / 1' : '4 / 3',
+              }}
+              className={`absolute overflow-hidden border-2 border-white/80 bg-black shadow-lg cursor-grab active:cursor-grabbing ${
+                settings.webcam.shape === 'circle' ? 'rounded-full' : 'rounded-xl'
+              }`}
+            >
+              <video
+                ref={webcamVideoRef}
+                muted
+                playsInline
+                className={`w-full h-full object-cover ${settings.webcam.mirror ? 'scale-x-[-1]' : ''}`}
+              />
+            </div>
+          )}
+
+          {/* Live Recording / Paused Overlay Indicator */}
+          {(status === 'recording' || status === 'paused') && (
+            <div className="absolute top-4 left-4 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-sm text-white text-xs font-medium">
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  status === 'recording' ? 'bg-[#FF4545] animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              <span>{status === 'recording' ? 'Recording' : 'Paused'}</span>
+              <span className="font-mono tabular-nums">{formatDuration(elapsedSeconds)}</span>
+            </div>
+          )}
+
+          {/* Countdown Overlay */}
+          {status === 'countdown' && (
+            <div className="absolute inset-0 bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center">
+              <div className="text-7xl font-bold font-mono tabular-nums text-white">{countdownRemaining}</div>
+              <p className="mt-3 text-sm text-[#A3AAB5]">Starting capture…</p>
+              <button
+                type="button"
+                onClick={onStopRecording}
+                className="mt-5 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {/* Saving Overlay */}
+          {status === 'saving' && (
+            <div className="absolute inset-0 bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center">
+              <div className="w-8 h-8 border-2 border-[#6C63FF] border-t-transparent rounded-full animate-spin" />
+              <p className="mt-3 text-sm font-medium text-white">Finalizing and saving recording…</p>
+            </div>
+          )}
+        </div>
+
+        {/* Transport Control Bar */}
+        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            {status === 'idle' ? (
+              <button
+                type="button"
+                onClick={() => onStartRecording(captureMode)}
+                className="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-[#FF4545] hover:bg-[#E03636] text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Circle className="w-3.5 h-3.5 fill-current" />
+                Start Recording
+              </button>
+            ) : (
+              <>
+                {status === 'recording' ? (
+                  <button
+                    type="button"
+                    onClick={onPauseRecording}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                  >
+                    <Pause className="w-4 h-4" />
+                    Pause
+                  </button>
+                ) : status === 'paused' ? (
+                  <button
+                    type="button"
+                    onClick={onResumeRecording}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00C9A7] hover:bg-[#00B395] text-[#111318] text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    <Play className="w-4 h-4" />
+                    Resume
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={onStopRecording}
+                  disabled={status === 'saving'}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#FF4545] hover:bg-[#E03636] text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  Stop & Save
+                </button>
+
+                {(status === 'recording' || status === 'paused') && (
+                  <button
+                    type="button"
+                    onClick={onSnapshotActive}
+                    title="Capture screenshot from current frame"
+                    className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Snap
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ micMuted: !settings.micMuted })}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                settings.micMuted || !settings.micEnabled
+                  ? 'bg-slate-100 dark:bg-[#222833] text-slate-500 dark:text-[#A3AAB5]'
+                  : 'bg-[#00C9A7]/15 text-[#008C74] dark:text-[#00C9A7]'
+              }`}
+            >
+              {settings.micMuted || !settings.micEnabled ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              {settings.micMuted || !settings.micEnabled ? 'Mic Muted' : 'Mic Live'}
+            </button>
+
+            <div className="font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-[#F4F5F7] min-w-[68px] text-right">
+              {formatDuration(elapsedSeconds)}
+            </div>
+          </div>
+        </div>
+
+        {/* Live Audio Mixer Meters */}
+        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 grid grid-cols-1 sm:grid-cols-2 gap-5">
+          <AudioMeter
+            label="Microphone Input"
+            level={levels.mic}
+            muted={!settings.micEnabled || settings.micMuted}
+            accent="teal"
+          />
+          <AudioMeter
+            label="System / Tab Audio"
+            level={levels.system}
+            muted={!settings.systemAudioEnabled}
+            accent="indigo"
+          />
+        </div>
+      </div>
+
+      {/* Right Inspector Settings Panel */}
+      <aside className="xl:col-span-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-6">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-3">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Recording Settings</h2>
+          <span className="text-xs font-mono text-slate-500 dark:text-[#A3AAB5]">{codec.extension.toUpperCase()}</span>
+        </div>
+
+        {/* Video Settings */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-600 dark:text-[#A3AAB5]">Resolution</span>
+              <select
+                value={settings.resolution}
+                disabled={isActive}
+                onChange={(e) => onUpdateSettings({ resolution: e.target.value as ResolutionPreset })}
+                className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              >
+                <option value="480p">480p SD</option>
+                <option value="720p">720p HD</option>
+                <option value="1080p">1080p FHD</option>
+                <option value="1440p">1440p QHD</option>
+                <option value="4k">4K UHD</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-600 dark:text-[#A3AAB5]">Frame Rate</span>
+              <select
+                value={settings.frameRate}
+                disabled={isActive}
+                onChange={(e) => onUpdateSettings({ frameRate: Number(e.target.value) as FrameRatePreset })}
+                className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              >
+                <option value={15}>15 FPS</option>
+                <option value={24}>24 FPS</option>
+                <option value={30}>30 FPS</option>
+                <option value={60}>60 FPS</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-600 dark:text-[#A3AAB5]">Quality</span>
+              <select
+                value={settings.videoQuality}
+                disabled={isActive}
+                onChange={(e) => onUpdateSettings({ videoQuality: e.target.value as VideoQualityPreset })}
+                className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              >
+                {(Object.keys(VIDEO_BITRATE_MAP) as VideoQualityPreset[]).map((q) => (
+                  <option key={q} value={q}>
+                    {VIDEO_BITRATE_MAP[q].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-600 dark:text-[#A3AAB5]">Countdown</span>
+              <select
+                value={settings.countdown}
+                disabled={isActive}
+                onChange={(e) => onUpdateSettings({ countdown: Number(e.target.value) as CountdownOption })}
+                className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              >
+                <option value={0}>Off</option>
+                <option value={3}>3 seconds</option>
+                <option value={5}>5 seconds</option>
+                <option value={10}>10 seconds</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        {/* Audio Sources */}
+        <div className="space-y-3 border-t border-slate-200 dark:border-white/10 pt-5">
+          <div className="text-xs font-semibold text-slate-900 dark:text-[#F4F5F7]">Audio Sources</div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-600 dark:text-[#A3AAB5] inline-flex items-center gap-2">
+              {settings.micEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+              Microphone
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.micEnabled}
+              disabled={isActive}
+              onClick={() => onUpdateSettings({ micEnabled: !settings.micEnabled })}
+              className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer disabled:opacity-50 ${
+                settings.micEnabled ? 'bg-[#6C63FF]' : 'bg-slate-300 dark:bg-white/15'
+              }`}
+            >
+              <span
+                className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                  settings.micEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-slate-600 dark:text-[#A3AAB5] inline-flex items-center gap-2">
+              {settings.systemAudioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              System / Tab Audio
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.systemAudioEnabled}
+              disabled={isActive}
+              onClick={() => onUpdateSettings({ systemAudioEnabled: !settings.systemAudioEnabled })}
+              className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer disabled:opacity-50 ${
+                settings.systemAudioEnabled ? 'bg-[#6C63FF]' : 'bg-slate-300 dark:bg-white/15'
+              }`}
+            >
+              <span
+                className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                  settings.systemAudioEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {audioDevices.length > 0 && settings.micEnabled && (
+            <label className="block space-y-1.5">
+              <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">Mic Device</span>
+              <select
+                value={settings.micDeviceId}
+                disabled={isActive}
+                onChange={(e) => onUpdateSettings({ micDeviceId: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+              >
+                <option value="">System Default Microphone</option>
+                {audioDevices.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Microphone ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {settings.micEnabled && (
+            <label className="block space-y-1.5">
+              <div className="flex justify-between text-xs text-slate-500 dark:text-[#A3AAB5]">
+                <span>Mic Gain</span>
+                <span className="font-mono tabular-nums">{settings.micVolume}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={150}
+                value={settings.micVolume}
+                onChange={(e) => onUpdateSettings({ micVolume: Number(e.target.value) })}
+                className="w-full accent-[#00C9A7]"
+              />
+            </label>
+          )}
+        </div>
+
+        {/* Webcam Overlay */}
+        <div className="space-y-3 border-t border-slate-200 dark:border-white/10 pt-5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] inline-flex items-center gap-2">
+              <Video className="w-3.5 h-3.5" />
+              Webcam Overlay
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.webcam.enabled}
+              onClick={() => onUpdateWebcam({ enabled: !settings.webcam.enabled })}
+              className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
+                settings.webcam.enabled ? 'bg-[#00C9A7]' : 'bg-slate-300 dark:bg-white/15'
+              }`}
+            >
+              <span
+                className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                  settings.webcam.enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {settings.webcam.enabled && (
+            <div className="space-y-3">
+              {videoDevices.length > 0 && (
+                <select
+                  value={settings.webcam.deviceId}
+                  onChange={(e) => onUpdateWebcam({ deviceId: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+                >
+                  <option value="">Default Camera</option>
+                  {videoDevices.map((d, i) => (
+                    <option key={d.deviceId || i} value={d.deviceId}>
+                      {d.label || `Camera ${i + 1}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                {(['circle', 'rectangle'] as const).map((shape) => (
+                  <button
+                    key={shape}
+                    type="button"
+                    onClick={() => onUpdateWebcam({ shape })}
+                    className={`py-1.5 rounded-lg text-xs font-medium capitalize transition-colors cursor-pointer ${
+                      settings.webcam.shape === shape
+                        ? 'bg-[#6C63FF] text-white'
+                        : 'bg-slate-100 dark:bg-[#222833] text-slate-600 dark:text-[#A3AAB5]'
+                    }`}
+                  >
+                    {shape}
+                  </button>
+                ))}
+              </div>
+
+              <label className="block space-y-1">
+                <div className="flex justify-between text-xs text-slate-500 dark:text-[#A3AAB5]">
+                  <span>Overlay Size</span>
+                  <span className="font-mono tabular-nums">{settings.webcam.sizePercent}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={12}
+                  max={32}
+                  value={settings.webcam.sizePercent}
+                  onChange={(e) => onUpdateWebcam({ sizePercent: Number(e.target.value) })}
+                  className="w-full accent-[#6C63FF]"
+                />
+              </label>
+
+              <p className="text-xs text-slate-500 dark:text-[#A3AAB5]">
+                Drag the webcam bubble in the preview before recording to position it. It is composited into the recorded video.
+              </p>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SR Master",
+  "description": "Professional screen recording, audio capture, screenshot, video management, and cross-platform Android & Windows blueprint studio by Mosaddaq.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,775 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  RESOLUTION_MAP,
+  VIDEO_BITRATE_MAP,
+  type ActiveCaptureInfo,
+  type AppSettings,
+  type CaptureMode,
+  type MediaRecordFull,
+  type RecorderStatus,
+} from '../types';
+import { StudioAudioMixer, type AudioMeterLevels } from '../utils/audioMixer';
+import { buildDefaultFileName, selectAudioCodec, selectVideoCodec, triggerDownload } from '../utils/format';
+import { generateAudioThumbnail, generateVideoThumbnail, captureFrameFromElement } from '../utils/mediaTools';
+
+interface UseStudioRecorderParams {
+  settings: AppSettings;
+  onMediaSaved: (record: MediaRecordFull) => Promise<void>;
+  onError: (msg: string) => void;
+  onNotice: (msg: string) => void;
+}
+
+export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }: UseStudioRecorderParams) {
+  const [status, setStatus] = useState<RecorderStatus>('idle');
+  const [countdownRemaining, setCountdownRemaining] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [levels, setLevels] = useState<AudioMeterLevels>({ mic: 0, system: 0, mixed: 0 });
+  const [activeInfo, setActiveInfo] = useState<ActiveCaptureInfo | null>(null);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [webcamPreviewStream, setWebcamPreviewStream] = useState<MediaStream | null>(null);
+
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hiddenScreenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const hiddenCamVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const camStreamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const mixerRef = useRef<StudioAudioMixer>(new StudioAudioMixer());
+  const settingsRef = useRef<AppSettings>(settings);
+  const timerStartRef = useRef<number>(0);
+  const accumulatedMsRef = useRef<number>(0);
+  const drawRafRef = useRef<number>(0);
+  const meterRafRef = useRef<number>(0);
+  const timerIntervalRef = useRef<number | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
+  const currentModeRef = useRef<CaptureMode>('screen');
+  const stoppingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    mixerRef.current.setMicVolume(settings.micVolume);
+    mixerRef.current.setMicMuted(settings.micMuted || !settings.micEnabled);
+  }, [settings]);
+
+  const refreshDevices = useCallback(async () => {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setAudioDevices(devices.filter((d) => d.kind === 'audioinput'));
+      setVideoDevices(devices.filter((d) => d.kind === 'videoinput'));
+    } catch {
+      // Permission not yet granted or unsupported
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDevices();
+    const md = navigator.mediaDevices;
+    if (md && typeof md.addEventListener === 'function') {
+      md.addEventListener('devicechange', refreshDevices);
+      return () => md.removeEventListener('devicechange', refreshDevices);
+    }
+    return undefined;
+  }, [refreshDevices]);
+
+  // Keep webcam live preview running when user enables webcam in settings
+  useEffect(() => {
+    let cancelled = false;
+    const stopCam = () => {
+      if (camStreamRef.current) {
+        camStreamRef.current.getTracks().forEach((t) => t.stop());
+        camStreamRef.current = null;
+      }
+      setWebcamPreviewStream(null);
+      if (hiddenCamVideoRef.current) {
+        hiddenCamVideoRef.current.srcObject = null;
+      }
+    };
+
+    if (!settings.webcam.enabled) {
+      stopCam();
+      return undefined;
+    }
+
+    const startCam = async () => {
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        onError('Camera access is not supported in this browser.');
+        return;
+      }
+      try {
+        const constraints: MediaStreamConstraints = {
+          video: settings.webcam.deviceId
+            ? { deviceId: { exact: settings.webcam.deviceId }, width: { ideal: 640 }, height: { ideal: 480 } }
+            : { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+          audio: false,
+        };
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stopCam();
+        camStreamRef.current = stream;
+        setWebcamPreviewStream(stream);
+        if (!hiddenCamVideoRef.current) {
+          const v = document.createElement('video');
+          v.muted = true;
+          v.playsInline = true;
+          hiddenCamVideoRef.current = v;
+        }
+        hiddenCamVideoRef.current.srcObject = stream;
+        await hiddenCamVideoRef.current.play().catch(() => {});
+        void refreshDevices();
+      } catch (err) {
+        if (!cancelled) {
+          onError(
+            err instanceof Error && err.name === 'NotAllowedError'
+              ? 'Camera permission was denied. Allow camera access to enable the webcam overlay.'
+              : 'Camera unavailable or already in use by another app.'
+          );
+        }
+      }
+    };
+
+    void startCam();
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.webcam.enabled, settings.webcam.deviceId, onError, refreshDevices]);
+
+  const stopMeterLoop = useCallback(() => {
+    if (meterRafRef.current) {
+      cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = 0;
+    }
+    setLevels({ mic: 0, system: 0, mixed: 0 });
+  }, []);
+
+  const startMeterLoop = useCallback(() => {
+    if (meterRafRef.current) cancelAnimationFrame(meterRafRef.current);
+    const tick = () => {
+      setLevels(mixerRef.current.readLevels());
+      meterRafRef.current = requestAnimationFrame(tick);
+    };
+    meterRafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  const clearTimers = useCallback(() => {
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    if (countdownIntervalRef.current !== null) {
+      window.clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+  }, []);
+
+  const cleanupStreams = useCallback(() => {
+    cancelAnimationFrame(drawRafRef.current);
+    drawRafRef.current = 0;
+    stopMeterLoop();
+    clearTimers();
+    mixerRef.current.dispose();
+
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (hiddenScreenVideoRef.current) {
+      hiddenScreenVideoRef.current.srcObject = null;
+    }
+    setActiveInfo(null);
+  }, [clearTimers, stopMeterLoop]);
+
+  useEffect(() => {
+    return () => {
+      cleanupStreams();
+      if (camStreamRef.current) {
+        camStreamRef.current.getTracks().forEach((t) => t.stop());
+        camStreamRef.current = null;
+      }
+    };
+  }, [cleanupStreams]);
+
+  const startCompositorLoop = useCallback((width: number, height: number) => {
+    cancelAnimationFrame(drawRafRef.current);
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const renderFrame = () => {
+      const s = settingsRef.current;
+      const screenVid = hiddenScreenVideoRef.current;
+      ctx.fillStyle = '#111318';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (screenVid && screenVid.readyState >= 2) {
+        ctx.drawImage(screenVid, 0, 0, canvas.width, canvas.height);
+      }
+
+      const camVid = hiddenCamVideoRef.current;
+      if (s.webcam.enabled && camVid && camVid.readyState >= 2) {
+        const overlayW = Math.round((canvas.width * s.webcam.sizePercent) / 100);
+        const aspect = camVid.videoWidth > 0 ? camVid.videoHeight / camVid.videoWidth : 0.75;
+        const overlayH = s.webcam.shape === 'circle' ? overlayW : Math.round(overlayW * aspect);
+        const cx = Math.max(overlayW / 2 + 12, Math.min(canvas.width - overlayW / 2 - 12, s.webcam.xPercent * canvas.width));
+        const cy = Math.max(overlayH / 2 + 12, Math.min(canvas.height - overlayH / 2 - 12, s.webcam.yPercent * canvas.height));
+        const x = cx - overlayW / 2;
+        const y = cy - overlayH / 2;
+
+        ctx.save();
+        ctx.beginPath();
+        if (s.webcam.shape === 'circle') {
+          ctx.arc(cx, cy, overlayW / 2, 0, Math.PI * 2);
+        } else {
+          ctx.roundRect(x, y, overlayW, overlayH, 16);
+        }
+        ctx.clip();
+
+        if (s.webcam.mirror) {
+          ctx.translate(cx * 2, 0);
+          ctx.scale(-1, 1);
+        }
+
+        // Cover-fit webcam frame inside circle or rectangle
+        const vw = camVid.videoWidth || 640;
+        const vh = camVid.videoHeight || 480;
+        const scale = Math.max(overlayW / vw, overlayH / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        ctx.drawImage(camVid, cx - dw / 2, cy - dh / 2, dw, dh);
+        ctx.restore();
+
+        // Subtle crisp border ring
+        ctx.save();
+        ctx.beginPath();
+        if (s.webcam.shape === 'circle') {
+          ctx.arc(cx, cy, overlayW / 2, 0, Math.PI * 2);
+        } else {
+          ctx.roundRect(x, y, overlayW, overlayH, 16);
+        }
+        ctx.lineWidth = Math.max(2, Math.round(canvas.width / 400));
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      drawRafRef.current = requestAnimationFrame(renderFrame);
+    };
+
+    drawRafRef.current = requestAnimationFrame(renderFrame);
+  }, []);
+
+  const finalizeRecording = useCallback(
+    async (mode: CaptureMode, mimeType: string, width: number, height: number, fps: number, hasAudio: boolean, sourceLabel: string, durationSec: number) => {
+      setStatus('saving');
+      const chunks = chunksRef.current;
+      chunksRef.current = [];
+      if (chunks.length === 0) {
+        cleanupStreams();
+        setStatus('idle');
+        setElapsedSeconds(0);
+        onError('Recording produced no data. Please try again.');
+        return;
+      }
+
+      const isAudio = mode === 'audio';
+      const fallbackMime = isAudio ? 'audio/webm' : 'video/webm';
+      const finalMime = mimeType || fallbackMime;
+      const blob = new Blob(chunks, { type: finalMime });
+      const ext = finalMime.includes('mp4') ? (isAudio ? 'm4a' : 'mp4') : finalMime.includes('ogg') ? 'ogg' : 'webm';
+      const name = buildDefaultFileName(settingsRef.current.fileNamePrefix, isAudio ? 'audio' : 'video');
+
+      try {
+        let thumbnailDataUrl = '';
+        let realW = width;
+        let realH = height;
+        let realDuration = durationSec;
+
+        if (isAudio) {
+          thumbnailDataUrl = generateAudioThumbnail(name);
+        } else {
+          const thumb = await generateVideoThumbnail(blob, width || 1280, height || 720);
+          thumbnailDataUrl = thumb.thumbnail;
+          if (thumb.width) realW = thumb.width;
+          if (thumb.height) realH = thumb.height;
+          if (Number.isFinite(thumb.duration) && thumb.duration > 0.2) {
+            realDuration = Math.max(durationSec, thumb.duration);
+          }
+        }
+
+        const record: MediaRecordFull = {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          kind: isAudio ? 'audio' : 'video',
+          name,
+          mimeType: finalMime,
+          extension: ext,
+          size: blob.size,
+          duration: Math.max(0.1, realDuration),
+          width: isAudio ? 0 : realW,
+          height: isAudio ? 0 : realH,
+          fps: isAudio ? undefined : fps,
+          hasAudio,
+          createdAt: Date.now(),
+          thumbnailDataUrl,
+          sourceLabel,
+          blob,
+        };
+
+        if (settingsRef.current.autoSave) {
+          await onMediaSaved(record);
+        }
+        if (settingsRef.current.autoDownload) {
+          triggerDownload(blob, `${name}.${ext}`);
+        }
+        onNotice(`Saved "${name}.${ext}" to your library.`);
+      } catch (err) {
+        onError(err instanceof Error ? err.message : 'Failed to save recording.');
+      } finally {
+        cleanupStreams();
+        setStatus('idle');
+        setElapsedSeconds(0);
+        stoppingRef.current = false;
+      }
+    },
+    [cleanupStreams, onError, onMediaSaved, onNotice]
+  );
+
+  const stopRecording = useCallback(() => {
+    if (status === 'countdown') {
+      clearTimers();
+      cleanupStreams();
+      setCountdownRemaining(0);
+      setStatus('idle');
+      return;
+    }
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive' && !stoppingRef.current) {
+      stoppingRef.current = true;
+      clearTimers();
+      if (status === 'recording') {
+        accumulatedMsRef.current += Date.now() - timerStartRef.current;
+      }
+      try {
+        rec.requestData();
+      } catch {
+        // ignore if unsupported
+      }
+      rec.stop();
+    } else if (status !== 'idle' && status !== 'saving') {
+      cleanupStreams();
+      setStatus('idle');
+    }
+  }, [cleanupStreams, clearTimers, status]);
+
+  const pauseRecording = useCallback(() => {
+    const rec = recorderRef.current;
+    if (!rec || rec.state !== 'recording') return;
+    try {
+      rec.pause();
+      accumulatedMsRef.current += Date.now() - timerStartRef.current;
+      clearTimers();
+      setStatus('paused');
+    } catch {
+      onError('Pause is not supported with the current browser encoder.');
+    }
+  }, [clearTimers, onError]);
+
+  const resumeRecording = useCallback(() => {
+    const rec = recorderRef.current;
+    if (!rec || rec.state !== 'paused') return;
+    try {
+      rec.resume();
+      timerStartRef.current = Date.now();
+      timerIntervalRef.current = window.setInterval(() => {
+        setElapsedSeconds((accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000);
+      }, 200);
+      setStatus('recording');
+    } catch {
+      onError('Unable to resume recording.');
+    }
+  }, [onError]);
+
+  const startRecording = useCallback(
+    async (mode: CaptureMode) => {
+      if (status !== 'idle') return;
+      stoppingRef.current = false;
+      currentModeRef.current = mode;
+      const s = settingsRef.current;
+
+      if (mode === 'audio') {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+          onError('Microphone capture is not supported in this browser.');
+          return;
+        }
+        try {
+          const micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: s.micDeviceId ? { exact: s.micDeviceId } : undefined,
+              echoCancellation: true,
+              noiseSuppression: true,
+              sampleRate: s.audioSampleRate,
+            },
+            video: false,
+          });
+          micStreamRef.current = micStream;
+          void refreshDevices();
+
+          const mixed = mixerRef.current.init({
+            micStream,
+            micVolumePercent: s.micVolume,
+            micMuted: s.micMuted,
+            sampleRate: s.audioSampleRate,
+          });
+          if (!mixed) {
+            cleanupStreams();
+            onError('Could not initialize audio capture stream.');
+            return;
+          }
+          startMeterLoop();
+
+          const codec = selectAudioCodec(s.preferredFormat);
+          const begin = () => {
+            const opts: MediaRecorderOptions = { audioBitsPerSecond: s.audioBitrateKbps * 1000 };
+            if (codec.mimeType) opts.mimeType = codec.mimeType;
+            let rec: MediaRecorder;
+            try {
+              rec = new MediaRecorder(mixed, opts);
+            } catch {
+              rec = new MediaRecorder(mixed);
+            }
+            recorderRef.current = rec;
+            chunksRef.current = [];
+            rec.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+            };
+            rec.onstop = () => {
+              const durationSec = accumulatedMsRef.current / 1000;
+              void finalizeRecording(
+                'audio',
+                rec.mimeType || codec.mimeType || 'audio/webm',
+                0,
+                0,
+                0,
+                true,
+                micStream.getAudioTracks()[0]?.label || 'Microphone',
+                durationSec
+              );
+            };
+            rec.onerror = () => {
+              onError('Audio encoder error occurred.');
+              stopRecording();
+            };
+
+            accumulatedMsRef.current = 0;
+            timerStartRef.current = Date.now();
+            setElapsedSeconds(0);
+            setActiveInfo({
+              width: 0,
+              height: 0,
+              fps: 0,
+              label: micStream.getAudioTracks()[0]?.label || 'Microphone',
+              hasSystemAudio: false,
+              hasMicAudio: true,
+              hasWebcam: false,
+              mimeType: rec.mimeType || codec.mimeType || 'audio/webm',
+            });
+            rec.start(500);
+            setStatus('recording');
+            timerIntervalRef.current = window.setInterval(() => {
+              setElapsedSeconds((accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000);
+            }, 200);
+          };
+
+          if (s.countdown > 0) {
+            setStatus('countdown');
+            let left = s.countdown;
+            setCountdownRemaining(left);
+            countdownIntervalRef.current = window.setInterval(() => {
+              left -= 1;
+              if (left <= 0) {
+                clearTimers();
+                setCountdownRemaining(0);
+                begin();
+              } else {
+                setCountdownRemaining(left);
+              }
+            }, 1000);
+          } else {
+            begin();
+          }
+        } catch (err) {
+          cleanupStreams();
+          onError(
+            err instanceof Error && err.name === 'NotAllowedError'
+              ? 'Microphone permission denied. Please grant access to record audio.'
+              : 'Audio device unavailable or failed to initialize.'
+          );
+        }
+        return;
+      }
+
+      // Video / Screen Recording Mode
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+        onError('Screen recording requires a desktop browser with getDisplayMedia support (Chrome, Edge, or Firefox). On Android, use the native SR Master APK blueprint.');
+        return;
+      }
+
+      const preset = RESOLUTION_MAP[s.resolution];
+      const videoConstraint: MediaTrackConstraints & { displaySurface?: string; cursor?: string } = {
+        width: { ideal: s.orientation === 'portrait' ? preset.height : preset.width },
+        height: { ideal: s.orientation === 'portrait' ? preset.width : preset.height },
+        frameRate: { ideal: s.frameRate, max: 60 },
+        cursor: s.showCursor ? 'always' : 'never',
+      };
+      if (mode === 'window') videoConstraint.displaySurface = 'window';
+      else if (mode === 'tab') videoConstraint.displaySurface = 'browser';
+      else videoConstraint.displaySurface = 'monitor';
+
+      let displayStream: MediaStream;
+      try {
+        displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: videoConstraint,
+          audio: s.systemAudioEnabled,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          onError('Screen capture permission was cancelled or denied.');
+        } else {
+          onError('Unable to start screen capture. Make sure a display or window is available.');
+        }
+        return;
+      }
+
+      screenStreamRef.current = displayStream;
+
+      // Optional microphone stream
+      let micStream: MediaStream | null = null;
+      if (s.micEnabled) {
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: s.micDeviceId ? { exact: s.micDeviceId } : undefined,
+              echoCancellation: true,
+              noiseSuppression: true,
+              sampleRate: s.audioSampleRate,
+            },
+            video: false,
+          });
+          micStreamRef.current = micStream;
+          void refreshDevices();
+        } catch {
+          onNotice('Microphone unavailable — continuing with display capture only.');
+        }
+      }
+
+      const videoTrack = displayStream.getVideoTracks()[0];
+      const trackSettings = videoTrack.getSettings();
+      const capW = Math.max(2, Math.round((trackSettings.width || preset.width) / 2) * 2);
+      const capH = Math.max(2, Math.round((trackSettings.height || preset.height) / 2) * 2);
+      const capFps = Math.round(trackSettings.frameRate || s.frameRate);
+      const sourceLabel = videoTrack.label || 'Display Capture';
+
+      // Mount hidden video element for compositor canvas & preview
+      if (!hiddenScreenVideoRef.current) {
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        hiddenScreenVideoRef.current = v;
+      }
+      hiddenScreenVideoRef.current.srcObject = displayStream;
+      await hiddenScreenVideoRef.current.play().catch(() => {});
+
+      startCompositorLoop(capW, capH);
+
+      // Mix audio streams
+      const mixedAudioStream = mixerRef.current.init({
+        micStream,
+        systemStream: s.systemAudioEnabled ? displayStream : null,
+        micVolumePercent: s.micVolume,
+        micMuted: s.micMuted || !s.micEnabled,
+        sampleRate: s.audioSampleRate,
+      });
+      if (mixedAudioStream) {
+        startMeterLoop();
+      }
+
+      const hasSysAudio = displayStream.getAudioTracks().length > 0;
+      const hasMicAudio = Boolean(micStream && micStream.getAudioTracks().length > 0);
+      const codec = selectVideoCodec(s.preferredFormat);
+
+      const beginActualRecording = () => {
+        if (!screenStreamRef.current) return;
+        // If webcam overlay is enabled, record the composited canvas stream so webcam is genuinely burned in.
+        // Otherwise use raw display track for crispest hardware-accelerated encoding.
+        const useCanvas = settingsRef.current.webcam.enabled && previewCanvasRef.current;
+        const vidTracks = useCanvas
+          ? previewCanvasRef.current!.captureStream(capFps).getVideoTracks()
+          : [videoTrack];
+        const audioTracks = mixedAudioStream ? mixedAudioStream.getAudioTracks() : [];
+        const combined = new MediaStream([...vidTracks, ...audioTracks]);
+
+        const opts: MediaRecorderOptions = {
+          videoBitsPerSecond: VIDEO_BITRATE_MAP[settingsRef.current.videoQuality].bps,
+          audioBitsPerSecond: settingsRef.current.audioBitrateKbps * 1000,
+        };
+        if (codec.mimeType) opts.mimeType = codec.mimeType;
+
+        let rec: MediaRecorder;
+        try {
+          rec = new MediaRecorder(combined, opts);
+        } catch {
+          rec = new MediaRecorder(combined);
+        }
+
+        recorderRef.current = rec;
+        chunksRef.current = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+        };
+        rec.onstop = () => {
+          const durationSec = accumulatedMsRef.current / 1000;
+          void finalizeRecording(
+            currentModeRef.current,
+            rec.mimeType || codec.mimeType || 'video/webm',
+            capW,
+            capH,
+            capFps,
+            audioTracks.length > 0,
+            sourceLabel,
+            durationSec
+          );
+        };
+        rec.onerror = () => {
+          onError('Video encoder error occurred. Stopping safely.');
+          stopRecording();
+        };
+
+        // Graceful stop if user clicks browser's native "Stop sharing" button or permission revoked
+        videoTrack.addEventListener(
+          'ended',
+          () => {
+            if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+              stopRecording();
+            } else {
+              cleanupStreams();
+              setStatus('idle');
+            }
+          },
+          { once: true }
+        );
+
+        accumulatedMsRef.current = 0;
+        timerStartRef.current = Date.now();
+        setElapsedSeconds(0);
+        setActiveInfo({
+          width: capW,
+          height: capH,
+          fps: capFps,
+          label: sourceLabel,
+          hasSystemAudio: hasSysAudio,
+          hasMicAudio,
+          hasWebcam: Boolean(useCanvas),
+          mimeType: rec.mimeType || codec.mimeType || 'video/webm',
+        });
+
+        rec.start(500);
+        setStatus('recording');
+        timerIntervalRef.current = window.setInterval(() => {
+          setElapsedSeconds((accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000);
+        }, 200);
+      };
+
+      if (s.countdown > 0) {
+        setStatus('countdown');
+        let left = s.countdown;
+        setCountdownRemaining(left);
+        countdownIntervalRef.current = window.setInterval(() => {
+          left -= 1;
+          if (left <= 0) {
+            clearTimers();
+            setCountdownRemaining(0);
+            beginActualRecording();
+          } else {
+            setCountdownRemaining(left);
+          }
+        }, 1000);
+      } else {
+        beginActualRecording();
+      }
+    },
+    [
+      cleanupStreams,
+      clearTimers,
+      finalizeRecording,
+      onError,
+      onNotice,
+      refreshDevices,
+      startCompositorLoop,
+      startMeterLoop,
+      status,
+      stopRecording,
+    ]
+  );
+
+  const captureSnapshotFromActive = useCallback(async () => {
+    const target = previewCanvasRef.current || hiddenScreenVideoRef.current;
+    if (!target || !screenStreamRef.current) return false;
+    try {
+      const s = settingsRef.current;
+      const frame = captureFrameFromElement(target, s.defaultScreenshotFormat, s.screenshotQuality);
+      const blob = await frame.blob;
+      const name = buildDefaultFileName(s.fileNamePrefix, 'screenshot');
+      await onMediaSaved({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        kind: 'screenshot',
+        name,
+        mimeType: s.defaultScreenshotFormat === 'jpg' ? 'image/jpeg' : 'image/png',
+        extension: s.defaultScreenshotFormat,
+        size: blob.size,
+        duration: 0,
+        width: frame.width,
+        height: frame.height,
+        createdAt: Date.now(),
+        thumbnailDataUrl: frame.thumbnailDataUrl,
+        sourceLabel: activeInfo?.label || 'Live Recording Frame',
+        blob,
+      });
+      onNotice(`Captured screenshot "${name}.${s.defaultScreenshotFormat}".`);
+      return true;
+    } catch {
+      onError('Could not capture snapshot from current stream.');
+      return false;
+    }
+  }, [activeInfo?.label, onError, onMediaSaved, onNotice]);
+
+  return {
+    status,
+    countdownRemaining,
+    elapsedSeconds,
+    levels,
+    activeInfo,
+    audioDevices,
+    videoDevices,
+    webcamPreviewStream,
+    previewCanvasRef,
+    startRecording,
+    pauseRecording,
+    resumeRecording,
+    stopRecording,
+    captureSnapshotFromActive,
+    refreshDevices,
+  };
+}
