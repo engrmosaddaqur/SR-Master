@@ -12,6 +12,10 @@ import androidProguard from '../../android/app/proguard-rules.pro?raw';
 import androidManifest from '../../android/app/src/main/AndroidManifest.xml?raw';
 import androidStrings from '../../android/app/src/main/res/values/strings.xml?raw';
 import androidColors from '../../android/app/src/main/res/values/colors.xml?raw';
+import androidIconBg from '../../android/app/src/main/res/drawable/ic_launcher_background.xml?raw';
+import androidIconFg from '../../android/app/src/main/res/drawable/ic_launcher_foreground.xml?raw';
+import androidIconAny from '../../android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml?raw';
+import androidIconRound from '../../android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml?raw';
 import androidMainActivity from '../../android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt?raw';
 import androidRecordService from '../../android/app/src/main/java/com/mosaddaq/srmaster/capture/ScreenRecordService.kt?raw';
 import androidUnitTest from '../../android/app/src/test/java/com/mosaddaq/srmaster/SRMasterDefaultsTest.kt?raw';
@@ -136,6 +140,34 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
     language: 'xml',
     description: 'Android color palette matching SR Master design tokens.',
     content: androidColors,
+  },
+  {
+    path: 'android/app/src/main/res/drawable/ic_launcher_background.xml',
+    platform: 'android',
+    language: 'xml',
+    description: 'Android adaptive icon background vector.',
+    content: androidIconBg,
+  },
+  {
+    path: 'android/app/src/main/res/drawable/ic_launcher_foreground.xml',
+    platform: 'android',
+    language: 'xml',
+    description: 'Android adaptive icon foreground vector.',
+    content: androidIconFg,
+  },
+  {
+    path: 'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
+    platform: 'android',
+    language: 'xml',
+    description: 'Android adaptive launcher icon definition.',
+    content: androidIconAny,
+  },
+  {
+    path: 'android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml',
+    platform: 'android',
+    language: 'xml',
+    description: 'Android round adaptive launcher icon definition.',
+    content: androidIconRound,
   },
   {
     path: 'android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt',

@@ -45,8 +45,9 @@ jobs:
 
       - name: Accept SDK licenses & install API 35
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -83,6 +84,7 @@ jobs:
             APK_SRC=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
             OUT_NAME="SR-Master-v${VERSION_NAME}-android-debug.apk"
           fi
+          test -n "$APK_SRC" && test -f "$APK_SRC"
           cp "$APK_SRC" "../dist-android/${OUT_NAME}"
           (cd ../dist-android && sha256sum "${OUT_NAME}" > SHA256SUMS-android.txt)
           ls -lh ../dist-android

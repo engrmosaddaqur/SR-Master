@@ -11,11 +11,27 @@ import {
   Monitor,
   MonitorSmartphone,
   PackageCheck,
+  RefreshCw,
   Smartphone,
 } from 'lucide-react';
 import { NATIVE_BLUEPRINT_FILES } from '../data/nativeBlueprints';
 import type { BlueprintFile } from '../types';
-import { triggerDownload } from '../utils/format';
+import { formatBytes, triggerDownload } from '../utils/format';
+
+interface GitHubReleaseAsset {
+  id: number;
+  name: string;
+  size: number;
+  download_count: number;
+  browser_download_url: string;
+}
+
+interface GitHubReleaseInfo {
+  tag_name: string;
+  html_url: string;
+  published_at: string;
+  assets: GitHubReleaseAsset[];
+}
 
 interface BlueprintsViewProps {
   onNotice: (msg: string) => void;
@@ -45,6 +61,9 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
   const [selectedPath, setSelectedPath] = useState<string>(NATIVE_BLUEPRINT_FILES[0].path);
   const [copied, setCopied] = useState(false);
   const [zipping, setZipping] = useState(false);
+  const [checkingRelease, setCheckingRelease] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<GitHubReleaseInfo | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const [repoInput, setRepoInput] = useState<string>(() => {
     try {
       return localStorage.getItem(REPO_STORAGE_KEY) || '';
@@ -122,6 +141,36 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
       onNotice('Copied release tag command.');
     } catch {
       onError('Could not copy command.');
+    }
+  };
+
+  const handleCheckLatestRelease = async () => {
+    if (!isValidRepo) return;
+    setCheckingRelease(true);
+    setReleaseError(null);
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (res.status === 404) {
+        setReleaseInfo(null);
+        setReleaseError('No published release found yet. Run the "Release APK & EXE" workflow in GitHub Actions first.');
+        return;
+      }
+      if (!res.ok) {
+        setReleaseInfo(null);
+        setReleaseError(`GitHub returned status ${res.status}. Private repos must be downloaded directly from GitHub Actions.`);
+        return;
+      }
+      const data = (await res.json()) as GitHubReleaseInfo;
+      setReleaseInfo(data);
+      const count = data.assets?.length || 0;
+      onNotice(`Loaded release ${data.tag_name} with ${count} downloadable file${count === 1 ? '' : 's'}.`);
+    } catch {
+      setReleaseInfo(null);
+      setReleaseError('Could not reach GitHub API. Check your internet connection or repository name.');
+    } finally {
+      setCheckingRelease(false);
     }
   };
 
@@ -210,67 +259,126 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
         </div>
       </section>
 
-      {/* Quick GitHub Links Helper */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex-1 min-w-0">
-          <label className="block text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] mb-1.5">
-            Direct GitHub Actions & Download Links (optional)
-          </label>
-          <input
-            type="text"
-            value={repoInput}
-            onChange={(e) => setRepoInput(e.target.value)}
-            placeholder="owner/repository (e.g. mosaddaq/sr-master)"
-            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3.5 py-2 text-xs font-mono text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
-          />
+      {/* Quick GitHub Links Helper + Live Release Downloads */}
+      <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex-1 min-w-0">
+            <label className="block text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] mb-1.5">
+              Direct GitHub Actions & APK / EXE Downloads
+            </label>
+            <input
+              type="text"
+              value={repoInput}
+              onChange={(e) => setRepoInput(e.target.value)}
+              placeholder="owner/repository (e.g. mosaddaq/sr-master)"
+              className="w-full max-w-md rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3.5 py-2 text-xs font-mono text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isValidRepo ? (
+              <>
+                <button
+                  type="button"
+                  disabled={checkingRelease}
+                  onClick={() => void handleCheckLatestRelease()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C9A7] hover:bg-[#00B395] text-[#111318] text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingRelease ? 'animate-spin' : ''}`} />
+                  {checkingRelease ? 'Checking…' : 'Fetch APK & EXE'}
+                </button>
+                <a
+                  href={`https://github.com/${repoSlug}/actions/workflows/release.yml`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold whitespace-nowrap"
+                >
+                  Run Release Build
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <a
+                  href={`https://github.com/${repoSlug}/actions/workflows/android-build.yml`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium whitespace-nowrap"
+                >
+                  APK Workflow
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href={`https://github.com/${repoSlug}/actions/workflows/windows-build.yml`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium whitespace-nowrap"
+                >
+                  EXE Workflow
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </>
+            ) : (
+              <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">
+                Enter your GitHub <span className="font-mono">owner/repo</span> to trigger Actions and fetch direct APK & EXE download links.
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {isValidRepo ? (
-            <>
+        {releaseError && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+            {releaseError}
+          </div>
+        )}
+
+        {releaseInfo && (
+          <div className="border-t border-slate-200 dark:border-white/10 pt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-semibold text-slate-900 dark:text-[#F4F5F7]">
+                Latest Release: <span className="font-mono text-[#6C63FF]">{releaseInfo.tag_name}</span>
+              </div>
               <a
-                href={`https://github.com/${repoSlug}/actions/workflows/release.yml`}
+                href={releaseInfo.html_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-slate-500 dark:text-[#A3AAB5] hover:text-[#6C63FF]"
               >
-                Run Release Build
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href={`https://github.com/${repoSlug}/actions/workflows/android-build.yml`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium whitespace-nowrap"
-              >
-                APK Workflow
+                Open on GitHub
                 <ExternalLink className="w-3 h-3" />
               </a>
-              <a
-                href={`https://github.com/${repoSlug}/actions/workflows/windows-build.yml`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium whitespace-nowrap"
-              >
-                EXE Workflow
-                <ExternalLink className="w-3 h-3" />
-              </a>
-              <a
-                href={`https://github.com/${repoSlug}/releases/latest`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#00C9A7]/15 text-[#008C74] dark:text-[#00C9A7] text-xs font-semibold whitespace-nowrap"
-              >
-                Latest Downloads
-                <Download className="w-3 h-3" />
-              </a>
-            </>
-          ) : (
-            <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">
-              Enter your GitHub <span className="font-mono">owner/repo</span> to jump straight to Actions & Releases downloads.
-            </span>
-          )}
-        </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {releaseInfo.assets.map((asset) => {
+                const isApk = asset.name.toLowerCase().endsWith('.apk');
+                const isExe = asset.name.toLowerCase().endsWith('.exe');
+                return (
+                  <a
+                    key={asset.id}
+                    href={asset.browser_download_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] hover:border-[#6C63FF] px-3.5 py-2.5 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
+                        {isApk ? (
+                          <Smartphone className="w-3.5 h-3.5 text-[#00C9A7] shrink-0" />
+                        ) : isExe ? (
+                          <Monitor className="w-3.5 h-3.5 text-[#6C63FF] shrink-0" />
+                        ) : (
+                          <FileCode2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        )}
+                        <span className="truncate font-mono">{asset.name}</span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#A3AAB5]">
+                        {formatBytes(asset.size)} · {asset.download_count} downloads
+                      </div>
+                    </div>
+                    <Download className="w-4 h-4 text-[#6C63FF] shrink-0" />
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Platform Filter Tabs */}

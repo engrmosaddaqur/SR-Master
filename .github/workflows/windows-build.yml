@@ -65,6 +65,8 @@ jobs:
         run: |
           $ver = "${{ inputs.version || '1.0.0' }}"
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" windows\installer.iss
+          if (-not (Test-Path "dist-installer/SRMaster-Setup-$ver.exe")) { throw "Setup EXE missing!" }
+          if (-not (Test-Path "dist-installer/SRMaster-Portable-$ver.exe")) { throw "Portable EXE missing!" }
           Get-FileHash dist-installer\*.exe -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))"
           } | Out-File -Encoding ascii dist-installer\SHA256SUMS-windows.txt
