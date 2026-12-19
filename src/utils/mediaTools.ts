@@ -202,12 +202,14 @@ export async function processVideoExport(options: {
   targetResolution: ResolutionPreset | 'original';
   targetQuality: VideoQualityPreset;
   targetFps?: number;
+  playbackRate?: number;
   preferredFormat: 'auto' | 'webm' | 'mp4';
   onProgress?: (pct: number) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; mimeType: string; extension: string; width: number; height: number; duration: number }> {
   const { sourceBlob, startSec, endSec, targetResolution, targetQuality, preferredFormat, onProgress, signal } = options;
   const fps = options.targetFps || 30;
+  const playbackRate = Math.max(0.5, Math.min(2.0, options.playbackRate || 1));
   const codec = selectVideoCodec(preferredFormat);
 
   const video = document.createElement('video');
@@ -215,6 +217,7 @@ export async function processVideoExport(options: {
   video.playsInline = true;
   video.muted = false;
   video.volume = 0;
+  video.playbackRate = playbackRate;
   video.preload = 'auto';
   video.src = url;
 
@@ -257,6 +260,7 @@ export async function processVideoExport(options: {
     Math.max(safeStart + 0.25, endSec)
   );
   const clipDuration = safeEnd - safeStart;
+  const outputDuration = clipDuration / playbackRate;
 
   video.currentTime = safeStart;
   await new Promise<void>((resolve) => {
@@ -341,7 +345,7 @@ export async function processVideoExport(options: {
       const blob = new Blob(chunks, { type: finalMime });
       const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
       onProgress?.(100);
-      resolve({ blob, mimeType: finalMime, extension: ext, width: outW, height: outH, duration: clipDuration });
+      resolve({ blob, mimeType: finalMime, extension: ext, width: outW, height: outH, duration: outputDuration });
     };
 
     recorder.onerror = () => {

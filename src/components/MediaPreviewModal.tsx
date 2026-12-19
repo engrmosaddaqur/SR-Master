@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Download, Pencil, Scissors, Share2, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, Download, Pencil, Scissors, Share2, Trash2, X } from 'lucide-react';
 import type { MediaRecordFull, MediaRecordMeta } from '../types';
 import { formatBytes, formatDate, formatDuration } from '../utils/format';
 
@@ -10,6 +10,7 @@ interface MediaPreviewModalProps {
   onShare: (record: MediaRecordMeta) => void;
   onRename: (id: string, newName: string) => Promise<void>;
   onDelete: (record: MediaRecordMeta) => void;
+  onCaptureFrame?: (videoEl: HTMLVideoElement, sourceRecord: MediaRecordFull) => Promise<void>;
   onEditInTools?: (record: MediaRecordMeta) => void;
 }
 
@@ -20,11 +21,13 @@ export function MediaPreviewModal({
   onShare,
   onRename,
   onDelete,
+  onCaptureFrame,
   onEditInTools,
 }: MediaPreviewModalProps) {
   const [objectUrl, setObjectUrl] = useState<string>('');
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (!record) {
@@ -117,7 +120,7 @@ export function MediaPreviewModal({
 
         <div className="bg-black flex items-center justify-center max-h-[60vh] overflow-hidden">
           {objectUrl && record.kind === 'video' && (
-            <video src={objectUrl} controls autoPlay className="w-full max-h-[60vh] object-contain" />
+            <video ref={videoRef} src={objectUrl} controls autoPlay className="w-full max-h-[60vh] object-contain" />
           )}
           {objectUrl && record.kind === 'screenshot' && (
             <img src={objectUrl} alt={record.name} className="max-w-full max-h-[60vh] object-contain" />
@@ -160,6 +163,20 @@ export function MediaPreviewModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {record.kind === 'video' && onCaptureFrame && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (videoRef.current) {
+                    void onCaptureFrame(videoRef.current, record);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Save Frame
+              </button>
+            )}
             {record.kind === 'video' && onEditInTools && (
               <button
                 type="button"

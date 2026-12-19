@@ -3,17 +3,21 @@ import {
   RESOLUTION_MAP,
   VIDEO_BITRATE_MAP,
   type ActiveCaptureInfo,
+  type AnnotationStroke,
+  type AnnotationTool,
   type AppSettings,
   type CaptureMode,
+  type LaserPoint,
   type MediaRecordFull,
   type RecorderStatus,
 } from '../types';
+import { hitTestAnnotation, renderAnnotationStroke, renderLaserTrail } from '../utils/annotations';
 import { StudioAudioMixer, type AudioMeterLevels } from '../utils/audioMixer';
 import { buildDefaultFileName, selectAudioCodec, selectVideoCodec, triggerDownload } from '../utils/format';
 import { generateAudioThumbnail, generateVideoThumbnail, captureFrameFromElement } from '../utils/mediaTools';
 
 interface ClickRipple {
-  x: number; // normalized 0..1 on canvas
+  x: number;
   y: number;
   createdAt: number;
 }
@@ -25,16 +29,27 @@ interface UseStudioRecorderParams {
   onNotice: (msg: string) => void;
 }
 
+type WakeLockSentinelLike = { release: () => Promise<void> };
+
 export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }: UseStudioRecorderParams) {
   const [status, setStatus] = useState<RecorderStatus>('idle');
   const [countdownRemaining, setCountdownRemaining] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [recordedBytes, setRecordedBytes] = useState(0);
   const [levels, setLevels] = useState<AudioMeterLevels>({ mic: 0, system: 0, mixed: 0 });
   const [activeInfo, setActiveInfo] = useState<ActiveCaptureInfo | null>(null);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [webcamPreviewStream, setWebcamPreviewStream] = useState<MediaStream | null>(null);
   const [isTestingMic, setIsTestingMic] = useState(false);
+
+  // Live online class annotation state (shared between idle preview & live recorded canvas)
+  const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('pointer');
+  const [annotationColor, setAnnotationColor] = useState<string>('#FF4545');
+  const [annotationSize, setAnnotationSize] = useState<number>(2);
+  const [annotationFilled, setAnnotationFilled] = useState<boolean>(false);
+  const [annotations, setAnnotations] = useState<AnnotationStroke[]>([]);
+  const [canRedo, setCanRedo] = useState(false);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hiddenScreenVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -59,6 +74,11 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const currentModeRef = useRef<CaptureMode>('screen');
   const stoppingRef = useRef<boolean>(false);
   const ripplesRef = useRef<ClickRipple[]>([]);
+  const annotationsRef = useRef<AnnotationStroke[]>([]);
+  const redoStackRef = useRef<AnnotationStroke[][]>([]);
+  const laserPointsRef = useRef<LaserPoint[]>([]);
+  const laserColorRef = useRef<string>('#FF4545');
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -68,6 +88,116 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     testMixerRef.current.setMicMuted(settings.micMuted);
   }, [settings]);
 
+  useEffect(() => {
+    laserColorRef.current = annotationColor === '#111318' ? '#FF4545' : annotationColor;
+  }, [annotationColor]);
+
+  // Warn before accidentally closing/refreshing tab during live recording
+  useEffect(() => {
+    if (status !== 'recording' && status !== 'paused' && status !== 'saving') return undefined;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [status]);
+
+  const requestWakeLock = useCallback(async () => {
+    try {
+      const nav = navigator as Navigator & {
+        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+      };
+      if (nav.wakeLock && typeof nav.wakeLock.request === 'function') {
+        wakeLockRef.current = await nav.wakeLock.request('screen');
+      }
+    } catch {
+      // Wake lock optional
+    }
+  }, []);
+
+  const releaseWakeLock = useCallback(() => {
+    if (wakeLockRef.current) {
+      void wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const syncAnnotations = useCallback((next: AnnotationStroke[]) => {
+    annotationsRef.current = next;
+    setAnnotations(next);
+  }, []);
+
+  const pushAnnotation = useCallback(
+    (stroke: AnnotationStroke) => {
+      redoStackRef.current = [];
+      setCanRedo(false);
+      syncAnnotations([...annotationsRef.current, stroke]);
+    },
+    [syncAnnotations]
+  );
+
+  const updateLastAnnotation = useCallback(
+    (stroke: AnnotationStroke) => {
+      const arr = annotationsRef.current;
+      if (arr.length === 0) return;
+      const next = [...arr];
+      next[next.length - 1] = stroke;
+      syncAnnotations(next);
+    },
+    [syncAnnotations]
+  );
+
+  const eraseAtPoint = useCallback(
+    (normX: number, normY: number): boolean => {
+      const current = annotationsRef.current;
+      if (current.length === 0) return false;
+      const hitIdx = [...current]
+        .reverse()
+        .findIndex((s) => hitTestAnnotation(s, normX, normY, 0.028));
+      if (hitIdx === -1) return false;
+      const targetIdx = current.length - 1 - hitIdx;
+      redoStackRef.current = [];
+      setCanRedo(false);
+      const next = current.filter((_, i) => i !== targetIdx);
+      syncAnnotations(next);
+      return true;
+    },
+    [syncAnnotations]
+  );
+
+  const undoAnnotation = useCallback(() => {
+    const current = annotationsRef.current;
+    if (current.length === 0) return;
+    redoStackRef.current = [...redoStackRef.current, current];
+    setCanRedo(true);
+    syncAnnotations(current.slice(0, -1));
+  }, [syncAnnotations]);
+
+  const redoAnnotation = useCallback(() => {
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return;
+    const restored = stack[stack.length - 1];
+    redoStackRef.current = stack.slice(0, -1);
+    setCanRedo(redoStackRef.current.length > 0);
+    syncAnnotations(restored);
+  }, [syncAnnotations]);
+
+  const clearAnnotations = useCallback(() => {
+    if (annotationsRef.current.length === 0) return;
+    redoStackRef.current = [...redoStackRef.current, annotationsRef.current];
+    setCanRedo(true);
+    syncAnnotations([]);
+  }, [syncAnnotations]);
+
+  const pushLaserPoint = useCallback((normX: number, normY: number) => {
+    const now = performance.now();
+    laserPointsRef.current = [
+      ...laserPointsRef.current.filter((p) => now - p.createdAt < 950),
+      { x: normX, y: normY, createdAt: now },
+    ];
+  }, []);
+
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') return;
     try {
@@ -75,7 +205,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       setAudioDevices(devices.filter((d) => d.kind === 'audioinput'));
       setVideoDevices(devices.filter((d) => d.kind === 'videoinput'));
     } catch {
-      // Permission not yet granted or unsupported
+      // Permission not yet granted
     }
   }, []);
 
@@ -252,6 +382,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     drawRafRef.current = 0;
     stopMeterLoop();
     clearTimers();
+    releaseWakeLock();
     mixerRef.current.dispose();
 
     if (screenStreamRef.current) {
@@ -266,8 +397,10 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       hiddenScreenVideoRef.current.srcObject = null;
     }
     ripplesRef.current = [];
+    laserPointsRef.current = [];
+    setRecordedBytes(0);
     setActiveInfo(null);
-  }, [clearTimers, stopMeterLoop]);
+  }, [clearTimers, releaseWakeLock, stopMeterLoop]);
 
   useEffect(() => {
     return () => {
@@ -291,6 +424,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
     const renderFrame = () => {
       const s = settingsRef.current;
+      const now = performance.now();
       const screenVid = hiddenScreenVideoRef.current;
       ctx.fillStyle = '#111318';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -309,9 +443,19 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         }
       }
 
+      // Live online class annotations burned straight into output video
+      for (const stroke of annotationsRef.current) {
+        renderAnnotationStroke(ctx, stroke, canvas.width, canvas.height);
+      }
+
+      // Fading live laser pointer trail
+      if (laserPointsRef.current.length > 0) {
+        laserPointsRef.current = laserPointsRef.current.filter((p) => now - p.createdAt < 950);
+        renderLaserTrail(ctx, laserPointsRef.current, canvas.width, canvas.height, now, laserColorRef.current);
+      }
+
       // Click ripple feedback when enabled
       if (s.clickEffects && ripplesRef.current.length > 0) {
-        const now = performance.now();
         ripplesRef.current = ripplesRef.current.filter((r) => now - r.createdAt < 550);
         for (const r of ripplesRef.current) {
           const progress = (now - r.createdAt) / 550;
@@ -326,6 +470,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         }
       }
 
+      // Webcam overlay
       const camVid = hiddenCamVideoRef.current;
       if (s.webcam.enabled && camVid && camVid.readyState >= 2) {
         const overlayW = Math.round((canvas.width * s.webcam.sizePercent) / 100);
@@ -485,7 +630,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       try {
         rec.requestData();
       } catch {
-        // ignore if unsupported
+        // ignore
       }
       rec.stop();
     } else if (status !== 'idle' && status !== 'saving') {
@@ -528,6 +673,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       stopMicTest();
       stoppingRef.current = false;
       currentModeRef.current = mode;
+      setRecordedBytes(0);
       const s = settingsRef.current;
 
       if (mode === 'audio') {
@@ -573,8 +719,13 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
             }
             recorderRef.current = rec;
             chunksRef.current = [];
+            let bytes = 0;
             rec.ondataavailable = (ev) => {
-              if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+              if (ev.data && ev.data.size > 0) {
+                chunksRef.current.push(ev.data);
+                bytes += ev.data.size;
+                setRecordedBytes(bytes);
+              }
             };
             rec.onstop = () => {
               const durationSec = accumulatedMsRef.current / 1000;
@@ -607,6 +758,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
               hasWebcam: false,
               mimeType: rec.mimeType || codec.mimeType || 'audio/webm',
             });
+            void requestWakeLock();
             rec.start(500);
             setStatus('recording');
             timerIntervalRef.current = window.setInterval(() => {
@@ -735,11 +887,8 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
       const beginActualRecording = () => {
         if (!screenStreamRef.current) return;
-        const useCanvas = Boolean(
-          previewCanvasRef.current && (settingsRef.current.webcam.enabled || useCrop || settingsRef.current.clickEffects)
-        );
-        const vidTracks = useCanvas
-          ? previewCanvasRef.current!.captureStream(capFps).getVideoTracks()
+        const vidTracks = previewCanvasRef.current
+          ? previewCanvasRef.current.captureStream(capFps).getVideoTracks()
           : [videoTrack];
         const audioTracks = mixedAudioStream ? mixedAudioStream.getAudioTracks() : [];
         const combined = new MediaStream([...vidTracks, ...audioTracks]);
@@ -759,8 +908,13 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
         recorderRef.current = rec;
         chunksRef.current = [];
+        let bytes = 0;
         rec.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+          if (ev.data && ev.data.size > 0) {
+            chunksRef.current.push(ev.data);
+            bytes += ev.data.size;
+            setRecordedBytes(bytes);
+          }
         };
         rec.onstop = () => {
           const durationSec = accumulatedMsRef.current / 1000;
@@ -807,6 +961,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           mimeType: rec.mimeType || codec.mimeType || 'video/webm',
         });
 
+        void requestWakeLock();
         rec.start(500);
         setStatus('recording');
         timerIntervalRef.current = window.setInterval(() => {
@@ -839,6 +994,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       onError,
       onNotice,
       refreshDevices,
+      requestWakeLock,
       startCompositorLoop,
       startMeterLoop,
       status,
@@ -882,6 +1038,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     status,
     countdownRemaining,
     elapsedSeconds,
+    recordedBytes,
     levels,
     activeInfo,
     audioDevices,
@@ -891,6 +1048,24 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     toggleMicTest,
     stopMicTest,
     previewCanvasRef,
+    annotationTool,
+    setAnnotationTool,
+    annotationColor,
+    setAnnotationColor,
+    annotationSize,
+    setAnnotationSize,
+    annotationFilled,
+    setAnnotationFilled,
+    annotations,
+    canRedo,
+    pushAnnotation,
+    updateLastAnnotation,
+    eraseAtPoint,
+    undoAnnotation,
+    redoAnnotation,
+    clearAnnotations,
+    pushLaserPoint,
+    laserPointsRef,
     registerCanvasClick,
     startRecording,
     pauseRecording,

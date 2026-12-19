@@ -1,17 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AppWindow,
   Camera,
   Circle,
   Crop,
+  Eraser,
   Globe,
+  Highlighter,
   Mic,
   MicOff,
+  Minus,
   Monitor,
+  MousePointer,
+  MoveUpRight,
   Pause,
+  PenLine,
+  Pencil,
   Play,
+  Redo2,
+  Sparkles,
   Square,
+  Square as BoxIcon,
+  Trash2,
+  Triangle,
+  Type,
+  Undo2,
   Video,
   Volume2,
   VolumeX,
@@ -20,16 +34,20 @@ import {
   RESOLUTION_MAP,
   VIDEO_BITRATE_MAP,
   type ActiveCaptureInfo,
+  type AnnotationStroke,
+  type AnnotationTool,
   type AppSettings,
   type CaptureMode,
   type CountdownOption,
   type FrameRatePreset,
+  type LaserPoint,
   type RecorderStatus,
   type ResolutionPreset,
   type VideoQualityPreset,
 } from '../types';
+import { renderAnnotationStroke, renderLaserTrail } from '../utils/annotations';
 import type { AudioMeterLevels } from '../utils/audioMixer';
-import { formatDuration, selectVideoCodec } from '../utils/format';
+import { formatBytes, formatDuration, selectVideoCodec } from '../utils/format';
 import { AudioMeter } from './AudioMeter';
 
 interface RecorderViewProps {
@@ -40,6 +58,7 @@ interface RecorderViewProps {
   status: RecorderStatus;
   countdownRemaining: number;
   elapsedSeconds: number;
+  recordedBytes: number;
   levels: AudioMeterLevels;
   activeInfo: ActiveCaptureInfo | null;
   audioDevices: MediaDeviceInfo[];
@@ -48,6 +67,24 @@ interface RecorderViewProps {
   isTestingMic: boolean;
   onToggleMicTest: () => void;
   previewCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  annotationTool: AnnotationTool;
+  onChangeAnnotationTool: (tool: AnnotationTool) => void;
+  annotationColor: string;
+  onChangeAnnotationColor: (color: string) => void;
+  annotationSize: number;
+  onChangeAnnotationSize: (size: number) => void;
+  annotationFilled: boolean;
+  onChangeAnnotationFilled: (filled: boolean) => void;
+  annotations: AnnotationStroke[];
+  canRedo: boolean;
+  onPushAnnotation: (stroke: AnnotationStroke) => void;
+  onUpdateLastAnnotation: (stroke: AnnotationStroke) => void;
+  onEraseAtPoint: (normX: number, normY: number) => boolean;
+  onUndoAnnotation: () => void;
+  onRedoAnnotation: () => void;
+  onClearAnnotations: () => void;
+  onPushLaserPoint: (normX: number, normY: number) => void;
+  laserPointsRef: React.RefObject<LaserPoint[]>;
   onCanvasClick: (normX: number, normY: number) => void;
   onStartRecording: (mode: CaptureMode) => void;
   onPauseRecording: () => void;
@@ -76,6 +113,39 @@ const CROP_PRESETS = [
   { label: 'Center Box', x: 0.25, y: 0.2, w: 0.5, h: 0.6 },
 ];
 
+const ANNOTATION_COLORS = [
+  { hex: '#FF4545', label: 'Red' },
+  { hex: '#00C9A7', label: 'Teal' },
+  { hex: '#6C63FF', label: 'Indigo' },
+  { hex: '#FACC15', label: 'Yellow' },
+  { hex: '#38BDF8', label: 'Sky Blue' },
+  { hex: '#F97316', label: 'Orange' },
+  { hex: '#FFFFFF', label: 'White' },
+  { hex: '#111318', label: 'Black' },
+];
+
+const STROKE_SIZES = [
+  { value: 1, label: 'S' },
+  { value: 2, label: 'M' },
+  { value: 3, label: 'L' },
+  { value: 4, label: 'XL' },
+];
+
+const TOOL_HOTKEYS: Record<string, AnnotationTool> = {
+  v: 'pointer',
+  k: 'laser',
+  p: 'pen',
+  n: 'pencil',
+  h: 'highlighter',
+  l: 'line',
+  a: 'arrow',
+  r: 'box',
+  c: 'circle',
+  t: 'triangle',
+  x: 'text',
+  e: 'eraser',
+};
+
 export function RecorderView({
   settings,
   onUpdateSettings,
@@ -84,6 +154,7 @@ export function RecorderView({
   status,
   countdownRemaining,
   elapsedSeconds,
+  recordedBytes,
   levels,
   activeInfo,
   audioDevices,
@@ -92,6 +163,24 @@ export function RecorderView({
   isTestingMic,
   onToggleMicTest,
   previewCanvasRef,
+  annotationTool,
+  onChangeAnnotationTool,
+  annotationColor,
+  onChangeAnnotationColor,
+  annotationSize,
+  onChangeAnnotationSize,
+  annotationFilled,
+  onChangeAnnotationFilled,
+  annotations,
+  canRedo,
+  onPushAnnotation,
+  onUpdateLastAnnotation,
+  onEraseAtPoint,
+  onUndoAnnotation,
+  onRedoAnnotation,
+  onClearAnnotations,
+  onPushLaserPoint,
+  laserPointsRef,
   onCanvasClick,
   onStartRecording,
   onPauseRecording,
@@ -101,11 +190,25 @@ export function RecorderView({
 }: RecorderViewProps) {
   const [captureMode, setCaptureMode] = useState<CaptureMode>(settings.crop.enabled ? 'region' : 'screen');
   const [isDraggingCam, setIsDraggingCam] = useState(false);
+  const [showIdleAnnotate, setShowIdleAnnotate] = useState(false);
+  const [textDraft, setTextDraft] = useState<{ x: number; y: number; value: string } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const idleOverlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const drawingStrokeRef = useRef<AnnotationStroke | null>(null);
+  const isErasingRef = useRef(false);
+  const idleLaserRafRef = useRef<number>(0);
+  const textDraftRef = useRef<{ x: number; y: number; value: string } | null>(null);
+  const textCommittedRef = useRef(false);
 
   const isActive = status === 'recording' || status === 'paused' || status === 'countdown' || status === 'saving';
+  const isLiveSession = status === 'recording' || status === 'paused';
+  const showAnnotationDock = isLiveSession || showIdleAnnotate;
+  const isDrawingEnabled =
+    status !== 'countdown' && status !== 'saving' && annotationTool !== 'pointer';
   const codec = selectVideoCodec(settings.preferredFormat);
+  const effectiveLaserColor = annotationColor === '#111318' ? '#FF4545' : annotationColor;
+  const supportsFill = annotationTool === 'box' || annotationTool === 'circle' || annotationTool === 'triangle';
 
   useEffect(() => {
     const vid = webcamVideoRef.current;
@@ -118,7 +221,6 @@ export function RecorderView({
     }
   }, [webcamPreviewStream]);
 
-  // Drag webcam overlay position smoothly inside preview frame (works both idle and active!)
   useEffect(() => {
     if (!isDraggingCam) return;
     const onMove = (e: PointerEvent) => {
@@ -138,6 +240,127 @@ export function RecorderView({
     };
   }, [isDraggingCam, onUpdateWebcam]);
 
+  // Paint idle overlay canvas so teachers can prepare/rehearse markings before recording
+  const paintIdleOverlay = useCallback(() => {
+    const canvas = idleOverlayCanvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(1, Math.round(rect.width * dpr));
+    const targetH = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, targetW, targetH);
+    for (const s of annotations) {
+      renderAnnotationStroke(ctx, s, targetW, targetH);
+    }
+    const now = performance.now();
+    const liveLaser = laserPointsRef.current.filter((p) => now - p.createdAt < 950);
+    laserPointsRef.current = liveLaser;
+    if (liveLaser.length > 0) {
+      renderLaserTrail(ctx, liveLaser, targetW, targetH, now, effectiveLaserColor);
+    }
+  }, [annotations, effectiveLaserColor, laserPointsRef]);
+
+  useEffect(() => {
+    if (isActive) return;
+    paintIdleOverlay();
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => paintIdleOverlay());
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [isActive, paintIdleOverlay]);
+
+  useEffect(() => {
+    return () => {
+      if (idleLaserRafRef.current) cancelAnimationFrame(idleLaserRafRef.current);
+    };
+  }, []);
+
+  const ensureIdleLaserLoop = useCallback(() => {
+    if (isActive || idleLaserRafRef.current) return;
+    const tick = () => {
+      paintIdleOverlay();
+      if (laserPointsRef.current.length > 0) {
+        idleLaserRafRef.current = requestAnimationFrame(tick);
+      } else {
+        idleLaserRafRef.current = 0;
+      }
+    };
+    idleLaserRafRef.current = requestAnimationFrame(tick);
+  }, [isActive, laserPointsRef, paintIdleOverlay]);
+
+  // Classroom annotation keyboard shortcuts (active while in RecorderView)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (status === 'countdown' || status === 'saving') return;
+
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (key === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) onRedoAnnotation();
+          else onUndoAnnotation();
+        } else if (key === 'y') {
+          e.preventDefault();
+          onRedoAnnotation();
+        }
+        return;
+      }
+
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const mapped = TOOL_HOTKEYS[key];
+      if (mapped) {
+        e.preventDefault();
+        setTextDraft(null);
+        onChangeAnnotationTool(mapped);
+        if (mapped !== 'pointer' && !isLiveSession) {
+          setShowIdleAnnotate(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isLiveSession, onChangeAnnotationTool, onRedoAnnotation, onUndoAnnotation, status]);
+
+  useEffect(() => {
+    textDraftRef.current = textDraft;
+    if (textDraft) textCommittedRef.current = false;
+  }, [textDraft]);
+
+  const commitTextDraft = useCallback(() => {
+    if (textCommittedRef.current) return;
+    const draft = textDraftRef.current;
+    if (!draft) return;
+    textCommittedRef.current = true;
+    const cleaned = draft.value.trim();
+    textDraftRef.current = null;
+    setTextDraft(null);
+    if (cleaned) {
+      onPushAnnotation({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        tool: 'text',
+        color: annotationColor,
+        size: annotationSize,
+        text: cleaned,
+        points: [{ x: draft.x, y: draft.y }],
+      });
+    }
+  }, [annotationColor, annotationSize, onPushAnnotation]);
+
   const handleSelectMode = (mode: CaptureMode) => {
     setCaptureMode(mode);
     onUpdateCrop({ enabled: mode === 'region' });
@@ -150,14 +373,126 @@ export function RecorderView({
     { id: 'region', label: 'Custom Area', icon: Crop },
   ];
 
-  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!settings.clickEffects || !isActive || !stageRef.current) return;
-    const rect = stageRef.current.getBoundingClientRect();
-    onCanvasClick(
-      (e.clientX - rect.left) / Math.max(rect.width, 1),
-      (e.clientY - rect.top) / Math.max(rect.height, 1)
-    );
+  const getNormPoint = (clientX: number, clientY: number) => {
+    const stage = stageRef.current;
+    if (!stage) return { x: 0.5, y: 0.5 };
+    const rect = stage.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1))),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(rect.height, 1))),
+    };
   };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (annotationTool === 'pointer' || status === 'countdown' || status === 'saving') return;
+    const p = getNormPoint(e.clientX, e.clientY);
+
+    if (annotationTool === 'text') {
+      e.preventDefault();
+      if (textDraft) commitTextDraft();
+      setTextDraft({ x: p.x, y: p.y, value: '' });
+      return;
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (annotationTool === 'eraser') {
+      isErasingRef.current = true;
+      onEraseAtPoint(p.x, p.y);
+      return;
+    }
+
+    if (annotationTool === 'laser') {
+      onPushLaserPoint(p.x, p.y);
+      ensureIdleLaserLoop();
+      return;
+    }
+
+    const isShape =
+      annotationTool === 'line' ||
+      annotationTool === 'arrow' ||
+      annotationTool === 'box' ||
+      annotationTool === 'circle' ||
+      annotationTool === 'triangle';
+
+    const stroke: AnnotationStroke = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      tool: annotationTool,
+      color: annotationColor,
+      size: annotationSize,
+      filled: isShape ? annotationFilled : undefined,
+      points: isShape ? [p, p] : [p],
+    };
+    drawingStrokeRef.current = stroke;
+    onPushAnnotation(stroke);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (status === 'countdown' || status === 'saving') return;
+
+    if (annotationTool === 'laser') {
+      const p = getNormPoint(e.clientX, e.clientY);
+      onPushLaserPoint(p.x, p.y);
+      ensureIdleLaserLoop();
+      return;
+    }
+
+    if (annotationTool === 'eraser' && isErasingRef.current) {
+      const p = getNormPoint(e.clientX, e.clientY);
+      onEraseAtPoint(p.x, p.y);
+      return;
+    }
+
+    const current = drawingStrokeRef.current;
+    if (!current) return;
+    const p = getNormPoint(e.clientX, e.clientY);
+    const isShape =
+      current.tool === 'line' ||
+      current.tool === 'arrow' ||
+      current.tool === 'box' ||
+      current.tool === 'circle' ||
+      current.tool === 'triangle';
+    const next: AnnotationStroke = isShape
+      ? { ...current, points: [current.points[0], p] }
+      : { ...current, points: [...current.points, p] };
+    drawingStrokeRef.current = next;
+    onUpdateLastAnnotation(next);
+  };
+
+  const handleStagePointerUp = () => {
+    drawingStrokeRef.current = null;
+    isErasingRef.current = false;
+  };
+
+  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isDrawingEnabled || !settings.clickEffects || !isActive) return;
+    const p = getNormPoint(e.clientX, e.clientY);
+    onCanvasClick(p.x, p.y);
+  };
+
+  const annotationTools: { id: AnnotationTool; label: string; hotkey: string; icon: typeof MousePointer }[] = [
+    { id: 'pointer', label: 'Pointer', hotkey: 'V', icon: MousePointer },
+    { id: 'laser', label: 'Laser', hotkey: 'K', icon: Sparkles },
+    { id: 'pen', label: 'Pen', hotkey: 'P', icon: PenLine },
+    { id: 'pencil', label: 'Pencil', hotkey: 'N', icon: Pencil },
+    { id: 'highlighter', label: 'Highlight', hotkey: 'H', icon: Highlighter },
+    { id: 'line', label: 'Line', hotkey: 'L', icon: Minus },
+    { id: 'arrow', label: 'Arrow', hotkey: 'A', icon: MoveUpRight },
+    { id: 'box', label: 'Rect', hotkey: 'R', icon: BoxIcon },
+    { id: 'circle', label: 'Circle', hotkey: 'C', icon: Circle },
+    { id: 'triangle', label: 'Triangle', hotkey: 'T', icon: Triangle },
+    { id: 'text', label: 'Text', hotkey: 'X', icon: Type },
+    { id: 'eraser', label: 'Eraser', hotkey: 'E', icon: Eraser },
+  ];
+
+  const stageCursorClass =
+    annotationTool === 'text'
+      ? 'cursor-text'
+      : annotationTool === 'eraser'
+        ? 'cursor-cell'
+        : isDrawingEnabled
+          ? 'cursor-crosshair'
+          : '';
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -188,12 +523,37 @@ export function RecorderView({
             })}
           </div>
 
-          <div className="text-xs text-slate-500 dark:text-[#A3AAB5] font-mono tabular-nums">
-            {activeInfo
-              ? `${activeInfo.width}×${activeInfo.height} · ${activeInfo.fps} FPS`
-              : captureMode === 'region'
-                ? `${Math.round(settings.crop.w * 100)}% × ${Math.round(settings.crop.h * 100)}% crop`
-                : `${RESOLUTION_MAP[settings.resolution].width}×${RESOLUTION_MAP[settings.resolution].height} · ${settings.frameRate} FPS`}
+          <div className="flex items-center gap-2.5">
+            {!isActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowIdleAnnotate((prev) => {
+                    const next = !prev;
+                    if (!next) {
+                      setTextDraft(null);
+                      onChangeAnnotationTool('pointer');
+                    }
+                    return next;
+                  });
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  showIdleAnnotate
+                    ? 'bg-[#6C63FF] text-white'
+                    : 'bg-white dark:bg-[#191D24] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                }`}
+              >
+                <PenLine className="w-3.5 h-3.5" />
+                Annotate{annotations.length > 0 ? ` (${annotations.length})` : ''}
+              </button>
+            )}
+            <div className="text-xs text-slate-500 dark:text-[#A3AAB5] font-mono tabular-nums">
+              {activeInfo
+                ? `${activeInfo.width}×${activeInfo.height} · ${activeInfo.fps} FPS`
+                : captureMode === 'region'
+                  ? `${Math.round(settings.crop.w * 100)}% × ${Math.round(settings.crop.h * 100)}% crop`
+                  : `${RESOLUTION_MAP[settings.resolution].width}×${RESOLUTION_MAP[settings.resolution].height} · ${settings.frameRate} FPS`}
+            </div>
           </div>
         </div>
 
@@ -234,7 +594,11 @@ export function RecorderView({
         <div
           ref={stageRef}
           onClick={handleStageClick}
-          className="relative aspect-video w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 bg-[#0D0F14] select-none"
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={handleStagePointerUp}
+          className={`relative aspect-video w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 bg-[#0D0F14] select-none touch-none ${stageCursorClass}`}
         >
           <canvas
             ref={previewCanvasRef}
@@ -257,7 +621,7 @@ export function RecorderView({
                 Ready to capture {captureMode === 'window' ? 'a window' : captureMode === 'tab' ? 'a browser tab' : 'your screen'}
               </h2>
               <p className="mt-1.5 text-sm text-[#A3AAB5] max-w-md">
-                Click Start Recording to select a screen or window. Enable audio sharing in the browser prompt to record internal sound with your mic.
+                Click Start Recording to select a screen or window. Draw live annotations, toggle webcam, or snap frames right inside the recording.
               </p>
               <div className="mt-4 text-xs text-[#A3AAB5] font-mono tabular-nums">
                 Shortcut: {settings.hotkeys.startStop}
@@ -287,7 +651,7 @@ export function RecorderView({
             </div>
           )}
 
-          {/* Webcam Draggable Bubble (works idle) */}
+          {/* Webcam Draggable Bubble (idle) */}
           {!isActive && settings.webcam.enabled && webcamPreviewStream && (
             <div
               onPointerDown={(e) => {
@@ -315,8 +679,8 @@ export function RecorderView({
             </div>
           )}
 
-          {/* Invisible drag handle for webcam while live recording so users can reposition live */}
-          {isActive && settings.webcam.enabled && (
+          {/* Live webcam drag handle when not drawing */}
+          {isActive && settings.webcam.enabled && annotationTool === 'pointer' && (
             <div
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -336,9 +700,48 @@ export function RecorderView({
             />
           )}
 
-          {/* Live Recording / Paused Overlay Indicator */}
+          {/* Idle preview annotation overlay canvas (marks persist straight into recording!) */}
+          {!isActive && (
+            <canvas
+              ref={idleOverlayCanvasRef}
+              className="absolute inset-0 w-full h-full pointer-events-none z-10"
+            />
+          )}
+
+          {/* Inline Floating Text Annotation Input */}
+          {textDraft && (
+            <input
+              type="text"
+              autoFocus
+              value={textDraft.value}
+              placeholder="Type note, Enter…"
+              onChange={(e) => setTextDraft({ ...textDraft, value: e.target.value })}
+              onPointerDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitTextDraft();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setTextDraft(null);
+                }
+              }}
+              onBlur={commitTextDraft}
+              style={{
+                left: `${Math.min(72, Math.max(2, textDraft.x * 100))}%`,
+                top: `${Math.min(84, Math.max(2, textDraft.y * 100))}%`,
+                color: annotationColor,
+              }}
+              className={`absolute z-20 px-2.5 py-1 rounded-lg text-sm font-bold border border-white/30 shadow-lg focus:outline-none focus:ring-2 focus:ring-[#6C63FF] min-w-[160px] max-w-[260px] ${
+                annotationColor.toLowerCase() === '#111318' ? 'bg-white/95' : 'bg-[#111318]/90'
+              }`}
+            />
+          )}
+
+          {/* Live Recording / Paused Overlay Indicator + Live File Size */}
           {(status === 'recording' || status === 'paused') && (
-            <div className="absolute top-4 left-4 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-sm text-white text-xs font-medium pointer-events-none">
+            <div className="absolute top-4 left-4 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-sm text-white text-xs font-medium pointer-events-none">
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
                   status === 'recording' ? 'bg-[#FF4545] animate-pulse' : 'bg-amber-400'
@@ -346,6 +749,12 @@ export function RecorderView({
               />
               <span>{status === 'recording' ? 'Recording' : 'Paused'}</span>
               <span className="font-mono tabular-nums">{formatDuration(elapsedSeconds)}</span>
+              {recordedBytes > 0 && (
+                <>
+                  <span className="opacity-40" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-[#00C9A7]">{formatBytes(recordedBytes)}</span>
+                </>
+              )}
             </div>
           )}
 
@@ -372,6 +781,143 @@ export function RecorderView({
             </div>
           )}
         </div>
+
+        {/* Live Online Class Annotation Dock (usable both before & during recording) */}
+        {showAnnotationDock && (
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-3.5 space-y-3">
+            {/* Row 1: Drawing, Shape, Text, Laser & Eraser Tools */}
+            <div className="flex flex-wrap items-center gap-1">
+              {annotationTools.map((t) => {
+                const Icon = t.icon;
+                const active = annotationTool === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={`${t.label} (${t.hotkey})`}
+                    onClick={() => {
+                      if (textDraft) commitTextDraft();
+                      onChangeAnnotationTool(t.id);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? t.id === 'eraser'
+                          ? 'bg-[#FF4545] text-white'
+                          : 'bg-[#6C63FF] text-white'
+                        : 'text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Row 2: Color Swatches, Stroke Thickness, Shape Fill & History Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-200/70 dark:border-white/10">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  {ANNOTATION_COLORS.map((c) => {
+                    const selected = annotationColor.toLowerCase() === c.hex.toLowerCase();
+                    return (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        aria-label={`Select color ${c.label}`}
+                        title={c.label}
+                        onClick={() => onChangeAnnotationColor(c.hex)}
+                        style={{ backgroundColor: c.hex }}
+                        className={`w-5 h-5 rounded-full cursor-pointer transition-transform border ${
+                          c.hex === '#FFFFFF'
+                            ? 'border-slate-300 dark:border-white/40'
+                            : c.hex === '#111318'
+                              ? 'border-slate-500/60 dark:border-white/30'
+                              : 'border-transparent'
+                        } ${
+                          selected
+                            ? 'ring-2 ring-offset-2 ring-[#6C63FF] dark:ring-offset-[#191D24] scale-110'
+                            : 'opacity-85 hover:opacity-100'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-[#222833]">
+                  {STROKE_SIZES.map((sz) => (
+                    <button
+                      key={sz.value}
+                      type="button"
+                      title={`Stroke thickness ${sz.label}`}
+                      onClick={() => onChangeAnnotationSize(sz.value)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        annotationSize === sz.value
+                          ? 'bg-white dark:bg-[#111318] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
+                          : 'text-slate-500 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                      }`}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onChangeAnnotationFilled(!annotationFilled)}
+                  title="Fill rectangle, circle, and triangle shapes"
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                    annotationFilled
+                      ? 'bg-[#00C9A7]/20 text-[#008C74] dark:text-[#00C9A7] ring-1 ring-[#00C9A7]/50'
+                      : supportsFill
+                        ? 'bg-slate-100 dark:bg-[#222833] text-slate-700 dark:text-[#F4F5F7]'
+                        : 'bg-slate-100/70 dark:bg-[#222833]/70 text-slate-500 dark:text-[#A3AAB5]'
+                  }`}
+                >
+                  {annotationFilled ? 'Fill On' : 'Fill Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {annotations.length > 0 && (
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#A3AAB5] mr-1">
+                    {annotations.length} mark{annotations.length === 1 ? '' : 's'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={annotations.length === 0}
+                  onClick={onUndoAnnotation}
+                  title="Undo (Ctrl+Z)"
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] disabled:opacity-35 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Undo</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedoAnnotation}
+                  title="Redo (Ctrl+Y)"
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] disabled:opacity-35 cursor-pointer"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Redo</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={annotations.length === 0}
+                  onClick={onClearAnnotations}
+                  title="Clear all markings"
+                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-[#A3AAB5] hover:text-[#FF4545] hover:bg-red-500/10 disabled:opacity-35 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Clear</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Custom Area Crop Controls */}
         {!isActive && captureMode === 'region' && (
@@ -851,7 +1397,7 @@ export function RecorderView({
               </label>
 
               <p className="text-xs text-slate-500 dark:text-[#A3AAB5]">
-                Drag the webcam bubble in the preview before or during recording to reposition it live.
+                Drag the webcam bubble in the preview before or during recording (switch Annotation tool to Pointer).
               </p>
             </div>
           )}

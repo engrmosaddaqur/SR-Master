@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Download, Film, Play, Scissors, Sliders, Upload } from 'lucide-react';
+import { AudioLines, Camera, Download, Film, Play, Scissors, Sliders, Upload } from 'lucide-react';
 import {
   VIDEO_BITRATE_MAP,
   type AppSettings,
@@ -11,7 +11,12 @@ import {
 import { extractAudioToWav } from '../utils/audioMixer';
 import { getMediaRecord } from '../utils/db';
 import { formatBytes, formatDate, formatDuration, triggerDownload } from '../utils/format';
-import { generateAudioThumbnail, generateVideoThumbnail, processVideoExport } from '../utils/mediaTools';
+import {
+  captureFrameFromElement,
+  generateAudioThumbnail,
+  generateVideoThumbnail,
+  processVideoExport,
+} from '../utils/mediaTools';
 
 interface ToolsViewProps {
   settings: AppSettings;
@@ -41,6 +46,7 @@ export function ToolsView({
   const [endSec, setEndSec] = useState<number>(0);
   const [targetRes, setTargetRes] = useState<ResolutionPreset | 'original'>('original');
   const [targetQuality, setTargetQuality] = useState<VideoQualityPreset>('medium');
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [processing, setProcessing] = useState<boolean>(false);
   const [previewingCut, setPreviewingCut] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
@@ -118,13 +124,15 @@ export function ToolsView({
         endSec,
         targetResolution: targetRes,
         targetQuality,
+        playbackRate,
         preferredFormat: settings.preferredFormat,
         onProgress: setProgress,
         signal: controller.signal,
       });
 
       const thumb = await generateVideoThumbnail(result.blob, result.width, result.height);
-      const outName = `${activeRecord.name}_Export_${Math.round(endSec - startSec)}s`;
+      const speedTag = playbackRate !== 1 ? `_${playbackRate}x` : '';
+      const outName = `${activeRecord.name}_Export${speedTag}_${Math.round(result.duration)}s`;
       const saved: MediaRecordFull = {
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         kind: 'video',
@@ -194,7 +202,36 @@ export function ToolsView({
     }
   };
 
-  const clipLen = Math.max(0, endSec - startSec);
+  const handleGrabFrame = async () => {
+    const vid = videoRef.current;
+    if (!vid || !activeRecord) return;
+    try {
+      const fmt = settings.defaultScreenshotFormat;
+      const frame = captureFrameFromElement(vid, fmt, settings.screenshotQuality);
+      const blob = await frame.blob;
+      const name = `${activeRecord.name}_Frame_${Math.round(vid.currentTime)}s`;
+      await onMediaSaved({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        kind: 'screenshot',
+        name,
+        mimeType: fmt === 'jpg' ? 'image/jpeg' : 'image/png',
+        extension: fmt,
+        size: blob.size,
+        duration: 0,
+        width: frame.width,
+        height: frame.height,
+        createdAt: Date.now(),
+        thumbnailDataUrl: frame.thumbnailDataUrl,
+        sourceLabel: `Frame from ${activeRecord.name}`,
+        blob,
+      });
+      onNotice(`Saved frame screenshot "${name}.${fmt}".`);
+    } catch {
+      onError('Could not capture frame from video.');
+    }
+  };
+
+  const clipLen = Math.max(0, endSec - startSec) / playbackRate;
   const estBytes = Math.round(((VIDEO_BITRATE_MAP[targetQuality].bps + 128_000) / 8) * clipLen);
 
   return (
@@ -406,6 +443,23 @@ export function ToolsView({
                 </select>
               </label>
 
+              <label className="block space-y-1.5">
+                <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">Playback Speed</span>
+                <select
+                  value={playbackRate}
+                  disabled={processing}
+                  onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+                >
+                  <option value={0.5}>0.5× (Slow Motion)</option>
+                  <option value={0.75}>0.75×</option>
+                  <option value={1}>1× (Normal)</option>
+                  <option value={1.25}>1.25×</option>
+                  <option value={1.5}>1.5×</option>
+                  <option value={2}>2× (Timelapse)</option>
+                </select>
+              </label>
+
               <div className="rounded-xl bg-slate-50 dark:bg-[#222833] px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-[#A3AAB5]">Est. Max Output</span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-[#F4F5F7]">
@@ -433,15 +487,26 @@ export function ToolsView({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  disabled={processing}
-                  onClick={handleExtractAudio}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer disabled:opacity-50"
-                >
-                  <AudioLines className="w-3.5 h-3.5" />
-                  Extract Audio (WAV)
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={handleExtractAudio}
+                    className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <AudioLines className="w-3.5 h-3.5" />
+                    Extract WAV
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={() => void handleGrabFrame()}
+                    className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    Save Frame
+                  </button>
+                </div>
               </div>
             </div>
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import JSZip from 'jszip';
 import {
   Camera,
   Code2,
@@ -42,7 +43,12 @@ import {
   selectVideoCodec,
   triggerDownload,
 } from './utils/format';
-import { captureOneShotScreenshot, generateAudioThumbnail, generateVideoThumbnail } from './utils/mediaTools';
+import {
+  captureFrameFromElement,
+  captureOneShotScreenshot,
+  generateAudioThumbnail,
+  generateVideoThumbnail,
+} from './utils/mediaTools';
 import { HomeView } from './components/HomeView';
 import { RecorderView } from './components/RecorderView';
 import { AudioRecorderView } from './components/AudioRecorderView';
@@ -321,6 +327,77 @@ export default function App() {
     setView('tools');
   }, []);
 
+  const handleCaptureFrameFromModal = useCallback(
+    async (videoEl: HTMLVideoElement, sourceRecord: MediaRecordFull) => {
+      try {
+        const fmt = settings.defaultScreenshotFormat;
+        const frame = captureFrameFromElement(videoEl, fmt, settings.screenshotQuality);
+        const blob = await frame.blob;
+        const name = `${sourceRecord.name}_Frame_${Math.round(videoEl.currentTime || 0)}s`;
+        await handleMediaSaved({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'screenshot',
+          name,
+          mimeType: fmt === 'jpg' ? 'image/jpeg' : 'image/png',
+          extension: fmt,
+          size: blob.size,
+          duration: 0,
+          width: frame.width,
+          height: frame.height,
+          createdAt: Date.now(),
+          thumbnailDataUrl: frame.thumbnailDataUrl,
+          sourceLabel: `Frame from ${sourceRecord.name}`,
+          blob,
+        });
+        onNotice(`Saved screenshot "${name}.${fmt}".`);
+      } catch {
+        onError('Failed to capture frame from video.');
+      }
+    },
+    [handleMediaSaved, onError, onNotice, settings.defaultScreenshotFormat, settings.screenshotQuality]
+  );
+
+  const handleBatchDelete = useCallback(
+    async (ids: string[]) => {
+      try {
+        for (const id of ids) {
+          await deleteMediaRecord(id);
+        }
+        await refreshLibrary();
+        onNotice(`Deleted ${ids.length} item${ids.length === 1 ? '' : 's'} from your library.`);
+      } catch {
+        onError('Failed to delete selected items.');
+      }
+    },
+    [onError, onNotice, refreshLibrary]
+  );
+
+  const handleBatchExportZip = useCallback(
+    async (ids: string[]) => {
+      try {
+        const zip = new JSZip();
+        let added = 0;
+        for (const id of ids) {
+          const rec = await getMediaRecord(id);
+          if (rec) {
+            zip.file(`${rec.name}.${rec.extension}`, rec.blob);
+            added += 1;
+          }
+        }
+        if (added === 0) {
+          onError('No files found to export.');
+          return;
+        }
+        const blob = await zip.generateAsync({ type: 'blob' });
+        triggerDownload(blob, `SR-Master-Backup-${new Date().toISOString().slice(0, 10)}.zip`);
+        onNotice(`Exported ${added} file${added === 1 ? '' : 's'} into ZIP archive.`);
+      } catch {
+        onError('Failed to create backup ZIP archive.');
+      }
+    },
+    [onError, onNotice]
+  );
+
   const handleShareRecord = useCallback(
     async (meta: MediaRecordMeta) => {
       try {
@@ -555,6 +632,7 @@ export default function App() {
               status={recorder.status}
               countdownRemaining={recorder.countdownRemaining}
               elapsedSeconds={recorder.elapsedSeconds}
+              recordedBytes={recorder.recordedBytes}
               levels={recorder.levels}
               activeInfo={recorder.activeInfo}
               audioDevices={recorder.audioDevices}
@@ -563,6 +641,24 @@ export default function App() {
               isTestingMic={recorder.isTestingMic}
               onToggleMicTest={() => void recorder.toggleMicTest()}
               previewCanvasRef={recorder.previewCanvasRef}
+              annotationTool={recorder.annotationTool}
+              onChangeAnnotationTool={recorder.setAnnotationTool}
+              annotationColor={recorder.annotationColor}
+              onChangeAnnotationColor={recorder.setAnnotationColor}
+              annotationSize={recorder.annotationSize}
+              onChangeAnnotationSize={recorder.setAnnotationSize}
+              annotationFilled={recorder.annotationFilled}
+              onChangeAnnotationFilled={recorder.setAnnotationFilled}
+              annotations={recorder.annotations}
+              canRedo={recorder.canRedo}
+              onPushAnnotation={recorder.pushAnnotation}
+              onUpdateLastAnnotation={recorder.updateLastAnnotation}
+              onEraseAtPoint={recorder.eraseAtPoint}
+              onUndoAnnotation={recorder.undoAnnotation}
+              onRedoAnnotation={recorder.redoAnnotation}
+              onClearAnnotations={recorder.clearAnnotations}
+              onPushLaserPoint={recorder.pushLaserPoint}
+              laserPointsRef={recorder.laserPointsRef}
               onCanvasClick={recorder.registerCanvasClick}
               onStartRecording={(mode) => void recorder.startRecording(mode)}
               onPauseRecording={recorder.pauseRecording}
@@ -612,6 +708,8 @@ export default function App() {
               onShareRecord={(r) => void handleShareRecord(r)}
               onRenameRecord={handleRenameRecord}
               onDeleteRecord={(r) => setDeleteTarget(r)}
+              onBatchDelete={handleBatchDelete}
+              onBatchExportZip={handleBatchExportZip}
               onEditInTools={handleEditInTools}
               onImportFiles={handleImportFiles}
               onGoRecord={() => setView('recorder')}
@@ -698,6 +796,7 @@ export default function App() {
         onShare={(r) => void handleShareRecord(r)}
         onRename={handleRenameRecord}
         onDelete={(r) => setDeleteTarget(r)}
+        onCaptureFrame={handleCaptureFrameFromModal}
         onEditInTools={handleEditInTools}
       />
 

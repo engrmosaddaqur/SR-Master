@@ -29,6 +29,41 @@ export interface CropRegion {
   h: number; // 0.1..1 normalized height
 }
 
+export type AnnotationTool =
+  | 'pointer'
+  | 'laser'
+  | 'pen'
+  | 'pencil'
+  | 'highlighter'
+  | 'line'
+  | 'arrow'
+  | 'box'
+  | 'circle'
+  | 'triangle'
+  | 'text'
+  | 'eraser';
+
+export interface AnnotationPoint {
+  x: number; // 0..1 normalized
+  y: number;
+}
+
+export interface AnnotationStroke {
+  id: string;
+  tool: Exclude<AnnotationTool, 'pointer' | 'eraser' | 'laser'>;
+  color: string;
+  size: number; // 1 = thin, 2 = medium, 3 = thick, 4 = extra thick
+  filled?: boolean;
+  text?: string;
+  points: AnnotationPoint[];
+}
+
+export interface LaserPoint {
+  x: number; // 0..1 normalized
+  y: number;
+  createdAt: number;
+}
+
 export interface WebcamOverlayConfig {
   enabled: boolean;
   deviceId: string;
