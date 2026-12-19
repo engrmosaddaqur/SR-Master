@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Download,
@@ -9,7 +9,9 @@ import {
   Play,
   Scissors,
   Search,
+  Share2,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { MediaRecordMeta, SortField, SortOrder } from '../types';
 import { formatBytes, formatDate, formatDuration } from '../utils/format';
@@ -18,9 +20,11 @@ interface LibraryViewProps {
   records: MediaRecordMeta[];
   onOpenRecord: (record: MediaRecordMeta) => void;
   onDownloadRecord: (record: MediaRecordMeta) => void;
+  onShareRecord: (record: MediaRecordMeta) => void;
   onRenameRecord: (id: string, newName: string) => Promise<void>;
   onDeleteRecord: (record: MediaRecordMeta) => void;
   onEditInTools: (record: MediaRecordMeta) => void;
+  onImportFiles: (files: FileList) => Promise<void>;
   onGoRecord: () => void;
 }
 
@@ -28,9 +32,11 @@ export function LibraryView({
   records,
   onOpenRecord,
   onDownloadRecord,
+  onShareRecord,
   onRenameRecord,
   onDeleteRecord,
   onEditInTools,
+  onImportFiles,
   onGoRecord,
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
@@ -39,6 +45,7 @@ export function LibraryView({
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,28 +76,53 @@ export function LibraryView({
 
   return (
     <div className="space-y-6">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="video/*,audio/*,image/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void onImportFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10 w-fit">
-          {([
-            ['all', 'All'],
-            ['video', 'Videos'],
-            ['audio', 'Audio'],
-            ['screenshot', 'Screenshots'],
-          ] as const).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setFilterKind(key)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                filterKind === key
-                  ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
-                  : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10 w-fit">
+            {([
+              ['all', 'All'],
+              ['video', 'Videos'],
+              ['audio', 'Audio'],
+              ['screenshot', 'Screenshots'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilterKind(key)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  filterKind === key
+                    ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
+                    : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:bg-slate-50 dark:hover:bg-[#222833] text-xs font-medium text-slate-800 dark:text-[#F4F5F7] whitespace-nowrap cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#6C63FF]" />
+            Import Media
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -140,13 +172,22 @@ export function LibraryView({
               : 'Try adjusting your search or switching the category filter.'}
           </p>
           {records.length === 0 && (
-            <button
-              type="button"
-              onClick={onGoRecord}
-              className="mt-5 px-5 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
-            >
-              Record Your First Video
-            </button>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onGoRecord}
+                className="px-5 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
+              >
+                Record Your First Video
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+              >
+                Import Existing File
+              </button>
+            </div>
           )}
         </div>
       ) : (
@@ -238,6 +279,14 @@ export function LibraryView({
                       className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onShareRecord(item)}
+                      title="Share file"
+                      className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"

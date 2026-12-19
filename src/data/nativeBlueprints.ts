@@ -32,6 +32,9 @@ SR-Master/
 │   ├── installer.iss
 │   └── SRMaster/
 │       ├── SRMaster.csproj
+│       ├── App.xaml
+│       ├── MainWindow.xaml
+│       ├── MainWindow.xaml.cs
 │       └── Capture/
 │           └── GraphicsCaptureEngine.cs
 ├── shared/
@@ -43,26 +46,11 @@ SR-Master/
         └── windows-build.yml
 \`\`\`
 
-## Android Build Instructions
-1. Open \`android/\` in Android Studio (JDK 17, Android SDK 35).
-2. Configure signing secrets (\`ANDROID_KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) in GitHub Repository Secrets.
-3. Run \`./gradlew :app:assembleRelease\`.
-
-## Windows Build Instructions
-1. Install **.NET 8 SDK** and **Inno Setup 6**.
-2. Restore & publish self-contained x64 binary:
-   \`\`\`powershell
-   dotnet publish windows/SRMaster/SRMaster.csproj -c Release -r win-x64 --self-contained true -o out/windows
-   \`\`\`
-3. Compile installer:
-   \`\`\`powershell
-   iscc windows/installer.iss
-   \`\`\`
-
-## Platform Limitations
-- **Android internal audio** requires Android 10+ (API 29+) and respects each app's capture policy.
-- **Android screen capture consent** is strictly enforced by the OS via \`MediaProjectionManager.createScreenCaptureIntent()\`.
-- **Browser Web Studio** uses \`getDisplayMedia()\`, \`getUserMedia()\`, and \`MediaRecorder\`; global OS hotkeys and arbitrary pixel-region outside the browser require the native Windows desktop build.
+## Quick Release Checklist (GitHub Actions)
+1. Push this repository to GitHub on branch \`main\`.
+2. Optional for signed Android release APK: add repository secrets \`ANDROID_KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, and \`KEY_PASSWORD\`.
+3. Open **Actions** tab → run **Android APK Build (SR Master)** or **Windows EXE Installer Build (SR Master)**.
+4. Download the generated \`SR-Master-Android-APK\` and \`SR-Master-Windows-Installer\` artifacts.
 `,
   },
   {
@@ -193,6 +181,42 @@ jobs:
 `,
   },
   {
+    path: 'android/settings.gradle.kts',
+    platform: 'android',
+    language: 'kotlin',
+    description: 'Root Gradle settings linking the SR Master Android app module.',
+    content: `pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "SRMaster"
+include(":app")
+`,
+  },
+  {
+    path: 'android/build.gradle.kts',
+    platform: 'android',
+    language: 'kotlin',
+    description: 'Top-level Gradle plugin versions for Android and Kotlin.',
+    content: `plugins {
+    id("com.android.application") version "8.7.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+}
+`,
+  },
+  {
     path: 'android/app/build.gradle.kts',
     platform: 'android',
     language: 'kotlin',
@@ -284,7 +308,7 @@ dependencies {
         android:allowBackup="false"
         android:label="SR Master"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SRMaster">
+        android:theme="@style/Theme.Material3.Dark.NoActionBar">
 
         <activity
             android:name=".MainActivity"
@@ -303,6 +327,145 @@ dependencies {
             android:foregroundServiceType="mediaProjection|microphone" />
     </application>
 </manifest>
+`,
+  },
+  {
+    path: 'android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt',
+    platform: 'android',
+    language: 'kotlin',
+    description: 'Android launcher activity handling runtime permissions and MediaProjection screen capture consent.',
+    content: `package com.mosaddaq.srmaster
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.mosaddaq.srmaster.capture.ScreenRecordService
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var statusText: TextView
+    private lateinit var startStopButton: Button
+    private var recordingActive = false
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val intent = Intent(this, ScreenRecordService::class.java).apply {
+                action = ScreenRecordService.ACTION_START
+                putExtra(ScreenRecordService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenRecordService.EXTRA_RESULT_DATA, result.data)
+                putExtra(ScreenRecordService.EXTRA_WIDTH, 1080)
+                putExtra(ScreenRecordService.EXTRA_HEIGHT, 1920)
+                putExtra(ScreenRecordService.EXTRA_FPS, 30)
+                putExtra(ScreenRecordService.EXTRA_BITRATE, 8_000_000)
+                putExtra(ScreenRecordService.EXTRA_MIC, hasMicPermission())
+            }
+            ContextCompat.startForegroundService(this, intent)
+            recordingActive = true
+            statusText.text = "Recording active — pull down notification to pause or stop."
+            startStopButton.text = "Stop Recording"
+        } else {
+            statusText.text = "Screen capture permission denied."
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        requestScreenCaptureConsent()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(48, 48, 48, 48)
+            setBackgroundColor(0xFF111318.toInt())
+        }
+
+        val title = TextView(this).apply {
+            text = "SR Master"
+            textSize = 28f
+            setTextColor(0xFFF4F5F7.toInt())
+        }
+
+        statusText = TextView(this).apply {
+            text = "Ready to record in 1080p · 30 FPS"
+            textSize = 14f
+            setPadding(0, 24, 0, 48)
+            setTextColor(0xFFA3AAB5.toInt())
+        }
+
+        startStopButton = Button(this).apply {
+            text = "Start Recording"
+            setBackgroundColor(0xFF6C63FF.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
+            setOnClickListener {
+                if (recordingActive) {
+                    stopRecording()
+                } else {
+                    ensurePermissionsAndStart()
+                }
+            }
+        }
+
+        root.addView(title)
+        root.addView(statusText)
+        root.addView(startStopButton)
+        setContentView(root)
+    }
+
+    private fun ensurePermissionsAndStart() {
+        val needed = mutableListOf<String>()
+        if (!hasMicPermission()) needed += Manifest.permission.RECORD_AUDIO
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                needed += Manifest.permission.POST_NOTIFICATIONS
+            }
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        } else {
+            requestScreenCaptureConsent()
+        }
+    }
+
+    private fun requestScreenCaptureConsent() {
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+
+    private fun stopRecording() {
+        val intent = Intent(this, ScreenRecordService::class.java).apply {
+            action = ScreenRecordService.ACTION_STOP
+        }
+        startService(intent)
+        recordingActive = false
+        statusText.text = "Saved to Movies/SRMaster"
+        startStopButton.text = "Start Recording"
+    }
+
+    private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+}
 `,
   },
   {
@@ -543,7 +706,7 @@ class ScreenRecordService : Service() {
     path: 'windows/SRMaster/SRMaster.csproj',
     platform: 'windows',
     language: 'xml',
-    description: '.NET 8 Windows WPF project file with Windows Graphics Capture & NAudio dependencies.',
+    description: '.NET 8 Windows WPF project file with NAudio and Direct3D11 references.',
     content: `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -561,10 +724,145 @@ class ScreenRecordService : Service() {
 
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
-    <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
   </ItemGroup>
 </Project>
+`,
+  },
+  {
+    path: 'windows/SRMaster/App.xaml',
+    platform: 'windows',
+    language: 'xml',
+    description: 'WPF application entry point launching SR Master MainWindow.',
+    content: `<Application x:Class="SRMaster.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources />
+</Application>
+`,
+  },
+  {
+    path: 'windows/SRMaster/App.xaml.cs',
+    platform: 'windows',
+    language: 'csharp',
+    description: 'WPF App code-behind.',
+    content: `using System.Windows;
+
+namespace SRMaster;
+
+public partial class App : Application
+{
+}
+`,
+  },
+  {
+    path: 'windows/SRMaster/MainWindow.xaml',
+    platform: 'windows',
+    language: 'xml',
+    description: 'Dark-themed SR Master Windows desktop window with recording timer and transport controls.',
+    content: `<Window x:Class="SRMaster.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SR Master v1.0.0 — Mosaddaq"
+        Height="560" Width="920"
+        Background="#111318"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="SR Master" FontSize="26" FontWeight="Bold" Foreground="#F4F5F7" />
+            <TextBlock Text="  v1.0.0 · Windows Studio" FontSize="13" Foreground="#A3AAB5" VerticalAlignment="Bottom" Margin="4,0,0,4" />
+        </StackPanel>
+
+        <Border Grid.Row="1" Margin="0,24" CornerRadius="16" Background="#191D24" BorderBrush="#2C3340" BorderThickness="1">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock x:Name="StatusText" Text="Ready to capture display" FontSize="16" Foreground="#A3AAB5" HorizontalAlignment="Center" />
+                <TextBlock x:Name="TimerText" Text="00:00:00" FontSize="48" FontFamily="Consolas" FontWeight="Bold" Foreground="#F4F5F7" Margin="0,12,0,0" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center">
+            <Button x:Name="StartBtn" Content="Start Recording" Padding="24,12" Margin="6" Background="#FF4545" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Click="StartBtn_Click" />
+            <Button x:Name="PauseBtn" Content="Pause" Padding="20,12" Margin="6" Background="#222833" Foreground="#F4F5F7" BorderThickness="0" IsEnabled="False" Click="PauseBtn_Click" />
+            <Button x:Name="StopBtn" Content="Stop &amp; Save" Padding="24,12" Margin="6" Background="#6C63FF" Foreground="White" FontWeight="SemiBold" BorderThickness="0" IsEnabled="False" Click="StopBtn_Click" />
+        </StackPanel>
+    </Grid>
+</Window>
+`,
+  },
+  {
+    path: 'windows/SRMaster/MainWindow.xaml.cs',
+    platform: 'windows',
+    language: 'csharp',
+    description: 'WPF code-behind wiring GraphicsCaptureEngine start/pause/resume/stop and live timer updates.',
+    content: `using System;
+using System.IO;
+using System.Windows;
+using SRMaster.Capture;
+
+namespace SRMaster;
+
+public partial class MainWindow : Window
+{
+    private readonly GraphicsCaptureEngine _engine = new();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _engine.TimerTick += elapsed => Dispatcher.Invoke(() => TimerText.Text = elapsed.ToString(@"hh\:mm\:ss"));
+        _engine.StatusChanged += status => Dispatcher.Invoke(() => StatusText.Text = status);
+        Closed += (_, _) => _engine.Dispose();
+    }
+
+    private async void StartBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var outDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SRMaster");
+        await _engine.StartAsync(new RecordingOptions(
+            Width: 1920,
+            Height: 1080,
+            FrameRate: 30,
+            VideoBitrateBps: 10_000_000,
+            OutputDirectory: outDir,
+            CaptureSystemAudio: true,
+            CaptureMicrophone: true,
+            MicDeviceName: null,
+            ShowCursor: true
+        ));
+        StartBtn.IsEnabled = false;
+        PauseBtn.IsEnabled = true;
+        StopBtn.IsEnabled = true;
+    }
+
+    private void PauseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_engine.IsPaused)
+        {
+            _engine.Resume();
+            PauseBtn.Content = "Pause";
+        }
+        else
+        {
+            _engine.Pause();
+            PauseBtn.Content = "Resume";
+        }
+    }
+
+    private void StopBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var path = _engine.Stop();
+        StatusText.Text = path != null ? $"Saved to {path}" : "Stopped";
+        StartBtn.IsEnabled = true;
+        PauseBtn.IsEnabled = false;
+        PauseBtn.Content = "Pause";
+        StopBtn.IsEnabled = false;
+    }
+}
 `,
   },
   {

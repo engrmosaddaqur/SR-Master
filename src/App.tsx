@@ -42,7 +42,7 @@ import {
   selectVideoCodec,
   triggerDownload,
 } from './utils/format';
-import { captureOneShotScreenshot } from './utils/mediaTools';
+import { captureOneShotScreenshot, generateAudioThumbnail, generateVideoThumbnail } from './utils/mediaTools';
 import { HomeView } from './components/HomeView';
 import { RecorderView } from './components/RecorderView';
 import { AudioRecorderView } from './components/AudioRecorderView';
@@ -90,6 +90,7 @@ export default function App() {
       ...DEFAULT_SETTINGS,
       ...saved,
       webcam: { ...DEFAULT_SETTINGS.webcam, ...(saved.webcam || {}) },
+      crop: { ...DEFAULT_SETTINGS.crop, ...(saved.crop || {}) },
       hotkeys: { ...DEFAULT_SETTINGS.hotkeys, ...(saved.hotkeys || {}) },
     };
   });
@@ -167,6 +168,10 @@ export default function App() {
 
   const updateWebcam = useCallback((patch: Partial<AppSettings['webcam']>) => {
     setSettings((prev) => ({ ...prev, webcam: { ...prev.webcam, ...patch } }));
+  }, []);
+
+  const updateCrop = useCallback((patch: Partial<AppSettings['crop']>) => {
+    setSettings((prev) => ({ ...prev, crop: { ...prev.crop, ...patch } }));
   }, []);
 
   const updateHotkeys = useCallback((patch: Partial<AppSettings['hotkeys']>) => {
@@ -316,6 +321,131 @@ export default function App() {
     setView('tools');
   }, []);
 
+  const handleShareRecord = useCallback(
+    async (meta: MediaRecordMeta) => {
+      try {
+        const full = await getMediaRecord(meta.id);
+        if (!full) {
+          onError('Media file not found.');
+          return;
+        }
+        const file = new File([full.blob], `${full.name}.${full.extension}`, {
+          type: full.mimeType || 'application/octet-stream',
+        });
+        const navWithShare = navigator as Navigator & {
+          canShare?: (data: ShareData) => boolean;
+          share?: (data: ShareData) => Promise<void>;
+        };
+        if (navWithShare.share && navWithShare.canShare?.({ files: [file] })) {
+          await navWithShare.share({ title: full.name, files: [file] });
+        } else {
+          triggerDownload(full.blob, `${full.name}.${full.extension}`);
+          onNotice('Direct file sharing is unavailable here — downloaded file instead.');
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        onError('Could not share media file.');
+      }
+    },
+    [onError, onNotice]
+  );
+
+  const handleImportFiles = useCallback(
+    async (files: FileList) => {
+      let imported = 0;
+      for (const file of Array.from(files)) {
+        try {
+          const isVideo = file.type.startsWith('video/');
+          const isAudio = file.type.startsWith('audio/');
+          const isImage = file.type.startsWith('image/');
+          if (!isVideo && !isAudio && !isImage) {
+            onError(`Skipped unsupported file "${file.name}".`);
+            continue;
+          }
+          const dotIdx = file.name.lastIndexOf('.');
+          const baseName = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
+          const ext = dotIdx > 0 ? file.name.slice(dotIdx + 1).toLowerCase() : isVideo ? 'mp4' : isAudio ? 'mp3' : 'png';
+
+          let thumb = '';
+          let width = 0;
+          let height = 0;
+          let duration = 0;
+
+          if (isVideo) {
+            const meta = await generateVideoThumbnail(file);
+            thumb = meta.thumbnail;
+            width = meta.width;
+            height = meta.height;
+            duration = meta.duration;
+          } else if (isAudio) {
+            thumb = generateAudioThumbnail(baseName);
+            duration = await new Promise<number>((resolve) => {
+              const a = document.createElement('audio');
+              const u = URL.createObjectURL(file);
+              a.preload = 'metadata';
+              a.onloadedmetadata = () => {
+                URL.revokeObjectURL(u);
+                resolve(Number.isFinite(a.duration) ? a.duration : 0);
+              };
+              a.onerror = () => {
+                URL.revokeObjectURL(u);
+                resolve(0);
+              };
+              a.src = u;
+            });
+          } else {
+            const imgMeta = await new Promise<{ thumb: string; w: number; h: number }>((resolve) => {
+              const img = new Image();
+              const u = URL.createObjectURL(file);
+              img.onload = () => {
+                const canvas = document.createElement('canvas');
+                const scale = Math.min(1, 480 / Math.max(img.width, 1));
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                URL.revokeObjectURL(u);
+                resolve({ thumb: canvas.toDataURL('image/jpeg', 0.82), w: img.width, h: img.height });
+              };
+              img.onerror = () => {
+                URL.revokeObjectURL(u);
+                resolve({ thumb: '', w: 0, h: 0 });
+              };
+              img.src = u;
+            });
+            thumb = imgMeta.thumb;
+            width = imgMeta.w;
+            height = imgMeta.h;
+          }
+
+          await saveMediaRecord({
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            kind: isVideo ? 'video' : isAudio ? 'audio' : 'screenshot',
+            name: baseName,
+            mimeType: file.type || 'application/octet-stream',
+            extension: ext,
+            size: file.size,
+            duration,
+            width,
+            height,
+            hasAudio: isVideo || isAudio,
+            createdAt: Date.now(),
+            thumbnailDataUrl: thumb,
+            sourceLabel: 'Imported File',
+            blob: file,
+          });
+          imported += 1;
+        } catch {
+          onError(`Failed to import "${file.name}".`);
+        }
+      }
+      if (imported > 0) {
+        await refreshLibrary();
+        onNotice(`Imported ${imported} file${imported === 1 ? '' : 's'} into your library.`);
+      }
+    },
+    [onError, onNotice, refreshLibrary]
+  );
+
   const currentNav = NAV_ITEMS.find((n) => n.id === view) || NAV_ITEMS[0];
   const activeCodec = selectVideoCodec(settings.preferredFormat);
 
@@ -421,6 +551,7 @@ export default function App() {
               settings={settings}
               onUpdateSettings={updateSettings}
               onUpdateWebcam={updateWebcam}
+              onUpdateCrop={updateCrop}
               status={recorder.status}
               countdownRemaining={recorder.countdownRemaining}
               elapsedSeconds={recorder.elapsedSeconds}
@@ -429,7 +560,10 @@ export default function App() {
               audioDevices={recorder.audioDevices}
               videoDevices={recorder.videoDevices}
               webcamPreviewStream={recorder.webcamPreviewStream}
+              isTestingMic={recorder.isTestingMic}
+              onToggleMicTest={() => void recorder.toggleMicTest()}
               previewCanvasRef={recorder.previewCanvasRef}
+              onCanvasClick={recorder.registerCanvasClick}
               onStartRecording={(mode) => void recorder.startRecording(mode)}
               onPauseRecording={recorder.pauseRecording}
               onResumeRecording={recorder.resumeRecording}
@@ -448,6 +582,8 @@ export default function App() {
               levels={recorder.levels}
               audioDevices={recorder.audioDevices}
               records={records}
+              isTestingMic={recorder.isTestingMic}
+              onToggleMicTest={() => void recorder.toggleMicTest()}
               onStartRecording={(mode) => void recorder.startRecording(mode)}
               onPauseRecording={recorder.pauseRecording}
               onResumeRecording={recorder.resumeRecording}
@@ -473,9 +609,11 @@ export default function App() {
               records={records}
               onOpenRecord={(r) => void handleOpenRecord(r)}
               onDownloadRecord={(r) => void handleDownloadRecord(r)}
+              onShareRecord={(r) => void handleShareRecord(r)}
               onRenameRecord={handleRenameRecord}
               onDeleteRecord={(r) => setDeleteTarget(r)}
               onEditInTools={handleEditInTools}
+              onImportFiles={handleImportFiles}
               onGoRecord={() => setView('recorder')}
             />
           )}
@@ -486,6 +624,7 @@ export default function App() {
               records={records}
               initialRecordId={toolsRecordId}
               onMediaSaved={handleMediaSaved}
+              onImportFiles={handleImportFiles}
               onError={onError}
               onNotice={onNotice}
             />
@@ -556,6 +695,7 @@ export default function App() {
         record={previewRecord}
         onClose={() => setPreviewRecord(null)}
         onDownload={(r) => void handleDownloadRecord(r)}
+        onShare={(r) => void handleShareRecord(r)}
         onRename={handleRenameRecord}
         onDelete={(r) => setDeleteTarget(r)}
         onEditInTools={handleEditInTools}

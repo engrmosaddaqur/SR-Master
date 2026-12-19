@@ -13,6 +13,8 @@ interface AudioRecorderViewProps {
   levels: AudioMeterLevels;
   audioDevices: MediaDeviceInfo[];
   records: MediaRecordMeta[];
+  isTestingMic: boolean;
+  onToggleMicTest: () => void;
   onStartRecording: (mode: CaptureMode) => void;
   onPauseRecording: () => void;
   onResumeRecording: () => void;
@@ -29,6 +31,8 @@ export function AudioRecorderView({
   levels,
   audioDevices,
   records,
+  isTestingMic,
+  onToggleMicTest,
   onStartRecording,
   onPauseRecording,
   onResumeRecording,
@@ -37,9 +41,12 @@ export function AudioRecorderView({
 }: AudioRecorderViewProps) {
   const audioClips = records.filter((r) => r.kind === 'audio').slice(0, 6);
   const isBusy = status !== 'idle';
+  const showWave = status === 'recording' || isTestingMic;
   const bars = Array.from({ length: 28 }, (_, i) => {
     const wave = Math.sin((i / 27) * Math.PI);
-    const activeHeight = status === 'recording' ? Math.max(10, Math.round((levels.mic * 0.9 + 0.12) * wave * (0.6 + ((i * 37) % 10) / 18) * 100)) : 12;
+    const activeHeight = showWave
+      ? Math.max(10, Math.round((levels.mic * 0.9 + 0.12) * wave * (0.6 + ((i * 37) % 10) / 18) * 100))
+      : 12;
     return activeHeight;
   });
 
@@ -64,7 +71,7 @@ export function AudioRecorderView({
             <div
               key={i}
               className={`w-2 rounded-full transition-[height] duration-75 ${
-                status === 'recording'
+                showWave
                   ? i % 3 === 0
                     ? 'bg-[#00C9A7]'
                     : 'bg-[#6C63FF]'
@@ -76,7 +83,7 @@ export function AudioRecorderView({
         </div>
 
         <AudioMeter
-          label="Live Microphone Level"
+          label={isTestingMic ? 'Live Microphone Level (Testing)' : 'Live Microphone Level'}
           level={levels.mic}
           muted={settings.micMuted}
           accent="teal"
@@ -85,14 +92,27 @@ export function AudioRecorderView({
         {/* Transport Controls */}
         <div className="flex flex-wrap items-center gap-3">
           {!isBusy ? (
-            <button
-              type="button"
-              onClick={() => onStartRecording('audio')}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FF4545] hover:bg-[#E03636] text-white text-sm font-semibold transition-colors cursor-pointer"
-            >
-              <Mic className="w-4 h-4" />
-              Start Audio Recording
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onStartRecording('audio')}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FF4545] hover:bg-[#E03636] text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <Mic className="w-4 h-4" />
+                Start Audio Recording
+              </button>
+              <button
+                type="button"
+                onClick={onToggleMicTest}
+                className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  isTestingMic
+                    ? 'bg-[#00C9A7] text-[#111318]'
+                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7]'
+                }`}
+              >
+                {isTestingMic ? 'Stop Test' : 'Test Mic'}
+              </button>
+            </>
           ) : (
             <>
               {status === 'recording' ? (

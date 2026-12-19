@@ -15,11 +15,19 @@ export type VideoQualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type CountdownOption = 0 | 3 | 5 | 10;
 export type OrientationPreset = 'auto' | 'landscape' | 'portrait';
 export type WebcamShape = 'circle' | 'rectangle';
-export type CaptureMode = 'screen' | 'window' | 'tab' | 'audio';
+export type CaptureMode = 'screen' | 'window' | 'tab' | 'region' | 'audio';
 export type ScreenshotFormat = 'png' | 'jpg';
 export type ThemeMode = 'dark' | 'light';
 export type SortField = 'date' | 'name' | 'size' | 'duration';
 export type SortOrder = 'desc' | 'asc';
+
+export interface CropRegion {
+  enabled: boolean;
+  x: number; // 0..1 normalized left
+  y: number; // 0..1 normalized top
+  w: number; // 0.1..1 normalized width
+  h: number; // 0.1..1 normalized height
+}
 
 export interface WebcamOverlayConfig {
   enabled: boolean;
@@ -62,6 +70,7 @@ export interface AppSettings {
   defaultScreenshotFormat: ScreenshotFormat;
   screenshotQuality: number; // 0.6 to 1.0
   webcam: WebcamOverlayConfig;
+  crop: CropRegion;
   hotkeys: HotkeyConfig;
 }
 
@@ -154,6 +163,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
     xPercent: 0.8,
     yPercent: 0.72,
     mirror: true,
+  },
+  crop: {
+    enabled: false,
+    x: 0.1,
+    y: 0.1,
+    w: 0.8,
+    h: 0.8,
   },
   hotkeys: {
     startStop: 'Ctrl+Shift+R',

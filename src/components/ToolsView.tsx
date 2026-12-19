@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Download, Film, Scissors, Sliders } from 'lucide-react';
+import { AudioLines, Download, Film, Play, Scissors, Sliders, Upload } from 'lucide-react';
 import {
   VIDEO_BITRATE_MAP,
   type AppSettings,
@@ -18,6 +18,7 @@ interface ToolsViewProps {
   records: MediaRecordMeta[];
   initialRecordId?: string | null;
   onMediaSaved: (record: MediaRecordFull) => Promise<void>;
+  onImportFiles: (files: FileList) => Promise<void>;
   onError: (msg: string) => void;
   onNotice: (msg: string) => void;
 }
@@ -27,6 +28,7 @@ export function ToolsView({
   records,
   initialRecordId,
   onMediaSaved,
+  onImportFiles,
   onError,
   onNotice,
 }: ToolsViewProps) {
@@ -40,11 +42,13 @@ export function ToolsView({
   const [targetRes, setTargetRes] = useState<ResolutionPreset | 'original'>('original');
   const [targetQuality, setTargetQuality] = useState<VideoQualityPreset>('medium');
   const [processing, setProcessing] = useState<boolean>(false);
+  const [previewingCut, setPreviewingCut] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
   const [taskLabel, setTaskLabel] = useState<string>('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (initialRecordId) {
@@ -85,6 +89,19 @@ export function ToolsView({
       if (url) URL.revokeObjectURL(url);
     };
   }, [selectedId]);
+
+  const handlePreviewCut = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (previewingCut) {
+      vid.pause();
+      setPreviewingCut(false);
+      return;
+    }
+    vid.currentTime = startSec;
+    setPreviewingCut(true);
+    void vid.play().catch(() => setPreviewingCut(false));
+  };
 
   const handleExportVideo = async () => {
     if (!activeRecord) return;
@@ -177,233 +194,295 @@ export function ToolsView({
     }
   };
 
-  if (videoRecords.length === 0) {
-    return (
-      <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#191D24] py-16 px-6 text-center">
-        <Scissors className="w-9 h-9 mx-auto text-slate-400 dark:text-[#A3AAB5]" />
-        <h2 className="mt-3 text-base font-semibold text-slate-900 dark:text-[#F4F5F7]">No videos ready for editing</h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-[#A3AAB5] max-w-sm mx-auto">
-          Record a screen video first. You can then trim start/end points, compress resolution, inspect metadata, and extract WAV audio right here.
-        </p>
-      </div>
-    );
-  }
+  const clipLen = Math.max(0, endSec - startSec);
+  const estBytes = Math.round(((VIDEO_BITRATE_MAP[targetQuality].bps + 128_000) / 8) * clipLen);
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-      <div className="xl:col-span-8 space-y-5">
-        {/* Source Picker */}
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-          <span className="text-xs font-semibold text-slate-700 dark:text-[#A3AAB5] whitespace-nowrap">Source Video</span>
-          <select
-            value={selectedId}
-            disabled={processing}
-            onChange={(e) => setSelectedId(e.target.value)}
-            className="flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
-          >
-            {videoRecords.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name} ({formatDuration(r.duration)} · {formatBytes(r.size)})
-              </option>
-            ))}
-          </select>
-        </div>
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void onImportFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
 
-        {/* Video Preview */}
-        <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 bg-black aspect-video flex items-center justify-center">
-          {videoUrl ? (
-            <video
-              ref={videoRef}
-              src={videoUrl}
-              controls
-              onLoadedMetadata={(e) => {
-                const d = e.currentTarget.duration;
-                if (Number.isFinite(d) && d > 0) {
-                  setDuration(d);
-                  setEndSec(d);
-                }
-              }}
-              className="w-full h-full object-contain"
-            />
-          ) : (
-            <Film className="w-10 h-10 text-white/30" />
-          )}
-        </div>
-
-        {/* Trim Range Controls */}
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Trim Range</h3>
-            <span className="font-mono text-xs tabular-nums text-[#00A88B] dark:text-[#00C9A7]">
-              Clip length: {formatDuration(Math.max(0, endSec - startSec))}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="space-y-1.5">
-              <div className="flex justify-between text-xs text-slate-500 dark:text-[#A3AAB5]">
-                <span>Start Point</span>
-                <span className="font-mono tabular-nums">{formatDuration(startSec)}</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0.5, duration - 0.25)}
-                step={0.1}
-                value={startSec}
-                disabled={processing}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setStartSec(v);
-                  if (v >= endSec - 0.25) setEndSec(Math.min(duration, v + 0.25));
-                  if (videoRef.current) videoRef.current.currentTime = v;
-                }}
-                className="w-full accent-[#6C63FF]"
-              />
-            </label>
-
-            <label className="space-y-1.5">
-              <div className="flex justify-between text-xs text-slate-500 dark:text-[#A3AAB5]">
-                <span>End Point</span>
-                <span className="font-mono tabular-nums">{formatDuration(endSec)}</span>
-              </div>
-              <input
-                type="range"
-                min={Math.min(duration, startSec + 0.25)}
-                max={Math.max(0.5, duration)}
-                step={0.1}
-                value={endSec}
-                disabled={processing}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setEndSec(v);
-                  if (videoRef.current) videoRef.current.currentTime = v;
-                }}
-                className="w-full accent-[#00C9A7]"
-              />
-            </label>
-          </div>
-
-          {processing && (
-            <div className="space-y-2 pt-2">
-              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-[#A3AAB5]">
-                <span>{taskLabel}</span>
-                <span className="font-mono tabular-nums">{progress}%</span>
-              </div>
-              <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
-                <div
-                  className="h-full bg-[#6C63FF] rounded-full transition-[width] duration-150"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Export / Compression / Metadata Inspector */}
-      <aside className="xl:col-span-4 space-y-5">
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">
-            <Sliders className="w-4 h-4 text-[#6C63FF]" />
-            Export & Compress
-          </div>
-
-          <label className="block space-y-1.5">
-            <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">Target Resolution</span>
-            <select
-              value={targetRes}
-              disabled={processing}
-              onChange={(e) => setTargetRes(e.target.value as ResolutionPreset | 'original')}
-              className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
-            >
-              <option value="original">Keep Original</option>
-              <option value="1080p">1080p Full HD</option>
-              <option value="720p">720p HD</option>
-              <option value="480p">480p Compact</option>
-            </select>
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">Compression Quality</span>
-            <select
-              value={targetQuality}
-              disabled={processing}
-              onChange={(e) => setTargetQuality(e.target.value as VideoQualityPreset)}
-              className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
-            >
-              {(Object.keys(VIDEO_BITRATE_MAP) as VideoQualityPreset[]).map((q) => (
-                <option key={q} value={q}>
-                  {VIDEO_BITRATE_MAP[q].label} ({VIDEO_BITRATE_MAP[q].hint.split(' · ')[0]})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="space-y-2 pt-2">
-            {processing ? (
-              <button
-                type="button"
-                onClick={() => abortRef.current?.abort()}
-                className="w-full py-2.5 rounded-xl bg-[#FF4545] text-white text-xs font-semibold cursor-pointer"
-              >
-                Cancel Export
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleExportVideo}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export Trimmed Video
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={processing}
-              onClick={handleExtractAudio}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer disabled:opacity-50"
-            >
-              <AudioLines className="w-3.5 h-3.5" />
-              Extract Audio (WAV)
-            </button>
-          </div>
-
-          <p className="text-[11px] text-slate-500 dark:text-[#A3AAB5] leading-relaxed">
-            Trimming and compression re-encode in real time through the browser media engine and save a new copy without modifying your original clip.
+      {videoRecords.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#191D24] py-16 px-6 text-center">
+          <Scissors className="w-9 h-9 mx-auto text-slate-400 dark:text-[#A3AAB5]" />
+          <h2 className="mt-3 text-base font-semibold text-slate-900 dark:text-[#F4F5F7]">No videos ready for editing</h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-[#A3AAB5] max-w-sm mx-auto">
+            Record a screen video or import an existing MP4/WebM file to trim, compress, inspect metadata, and extract WAV audio.
           </p>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import Video File
+          </button>
         </div>
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div className="xl:col-span-8 space-y-5">
+            {/* Source Picker */}
+            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+              <span className="text-xs font-semibold text-slate-700 dark:text-[#A3AAB5] whitespace-nowrap">Source Video</span>
+              <select
+                value={selectedId}
+                disabled={processing}
+                onChange={(e) => setSelectedId(e.target.value)}
+                className="flex-1 min-w-0 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+              >
+                {videoRecords.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} ({formatDuration(r.duration)} · {formatBytes(r.size)})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={processing}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] text-xs font-medium text-slate-800 dark:text-[#F4F5F7] whitespace-nowrap cursor-pointer shrink-0"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Import
+              </button>
+            </div>
 
-        {activeRecord && (
-          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-2.5">
-            <h3 className="text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] mb-3">Video Metadata</h3>
-            <div className="space-y-2 text-xs tabular-nums">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-[#A3AAB5]">Dimensions</span>
-                <span className="font-mono text-slate-900 dark:text-[#F4F5F7]">{activeRecord.width}×{activeRecord.height}</span>
+            {/* Video Preview */}
+            <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 bg-black aspect-video flex items-center justify-center">
+              {videoUrl ? (
+                <video
+                  ref={videoRef}
+                  src={videoUrl}
+                  controls
+                  onLoadedMetadata={(e) => {
+                    const d = e.currentTarget.duration;
+                    if (Number.isFinite(d) && d > 0) {
+                      setDuration(d);
+                      setEndSec(d);
+                    }
+                  }}
+                  onTimeUpdate={(e) => {
+                    if (previewingCut && e.currentTarget.currentTime >= endSec) {
+                      e.currentTarget.pause();
+                      setPreviewingCut(false);
+                    }
+                  }}
+                  onPause={() => setPreviewingCut(false)}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <Film className="w-10 h-10 text-white/30" />
+              )}
+            </div>
+
+            {/* Trim Range Controls */}
+            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Trim Range</h3>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs tabular-nums text-[#00A88B] dark:text-[#00C9A7]">
+                    Clip: {formatDuration(clipLen)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={handlePreviewCut}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] text-xs font-medium text-slate-800 dark:text-[#F4F5F7] cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" />
+                    {previewingCut ? 'Stop Preview' : 'Preview Cut'}
+                  </button>
+                </div>
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-[#A3AAB5]">Duration</span>
-                <span className="font-mono text-slate-900 dark:text-[#F4F5F7]">{formatDuration(activeRecord.duration)}</span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5">
+                  <div className="flex justify-between text-xs text-slate-500 dark:text-[#A3AAB5]">
+                    <span>Start Point</span>
+                    <span className="font-mono tabular-nums">{formatDuration(startSec)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0.5, duration - 0.25)}
+                    step={0.1}
+                    value={startSec}
+                    disabled={processing}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setStartSec(v);
+                      if (v >= endSec - 0.25) setEndSec(Math.min(duration, v + 0.25));
+                      if (videoRef.current) videoRef.current.currentTime = v;
+                    }}
+                    className="w-full accent-[#6C63FF]"
+                  />
+                </label>
+
+                <label className="space-y-1.5">
+                  <div className="flex justify-between text-xs text-slate-500 dark:text-[#A3AAB5]">
+                    <span>End Point</span>
+                    <span className="font-mono tabular-nums">{formatDuration(endSec)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={Math.min(duration, startSec + 0.25)}
+                    max={Math.max(0.5, duration)}
+                    step={0.1}
+                    value={endSec}
+                    disabled={processing}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setEndSec(v);
+                      if (videoRef.current) videoRef.current.currentTime = v;
+                    }}
+                    className="w-full accent-[#00C9A7]"
+                  />
+                </label>
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-[#A3AAB5]">File Size</span>
-                <span className="font-mono text-slate-900 dark:text-[#F4F5F7]">{formatBytes(activeRecord.size)}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-[#A3AAB5]">MIME Type</span>
-                <span className="font-mono text-slate-900 dark:text-[#F4F5F7] truncate max-w-[170px]">{activeRecord.mimeType}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500 dark:text-[#A3AAB5]">Created</span>
-                <span className="text-slate-900 dark:text-[#F4F5F7]">{formatDate(activeRecord.createdAt)}</span>
-              </div>
+
+              {processing && (
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center justify-between text-xs text-slate-600 dark:text-[#A3AAB5]">
+                    <span>{taskLabel}</span>
+                    <span className="font-mono tabular-nums">{progress}%</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-[#6C63FF] rounded-full transition-[width] duration-150"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        )}
-      </aside>
-    </div>
+
+          {/* Export / Compression / Metadata Inspector */}
+          <aside className="xl:col-span-4 space-y-5">
+            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">
+                <Sliders className="w-4 h-4 text-[#6C63FF]" />
+                Export & Compress
+              </div>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">Target Resolution</span>
+                <select
+                  value={targetRes}
+                  disabled={processing}
+                  onChange={(e) => setTargetRes(e.target.value as ResolutionPreset | 'original')}
+                  className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+                >
+                  <option value="original">Keep Original</option>
+                  <option value="1080p">1080p Full HD</option>
+                  <option value="720p">720p HD</option>
+                  <option value="480p">480p Compact</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">Compression Quality</span>
+                <select
+                  value={targetQuality}
+                  disabled={processing}
+                  onChange={(e) => setTargetQuality(e.target.value as VideoQualityPreset)}
+                  className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+                >
+                  {(Object.keys(VIDEO_BITRATE_MAP) as VideoQualityPreset[]).map((q) => (
+                    <option key={q} value={q}>
+                      {VIDEO_BITRATE_MAP[q].label} ({VIDEO_BITRATE_MAP[q].hint.split(' · ')[0]})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="rounded-xl bg-slate-50 dark:bg-[#222833] px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="text-slate-500 dark:text-[#A3AAB5]">Est. Max Output</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-[#F4F5F7]">
+                  ~{formatBytes(estBytes)}
+                </span>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                {processing ? (
+                  <button
+                    type="button"
+                    onClick={() => abortRef.current?.abort()}
+                    className="w-full py-2.5 rounded-xl bg-[#FF4545] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel Export
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleExportVideo}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export Trimmed Video
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={handleExtractAudio}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <AudioLines className="w-3.5 h-3.5" />
+                  Extract Audio (WAV)
+                </button>
+              </div>
+            </div>
+
+            {activeRecord && (
+              <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-2.5">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] mb-3">Video Metadata</h3>
+                <div className="space-y-2 text-xs tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-[#A3AAB5]">Dimensions</span>
+                    <span className="font-mono text-slate-900 dark:text-[#F4F5F7]">
+                      {activeRecord.width}×{activeRecord.height}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-[#A3AAB5]">Duration</span>
+                    <span className="font-mono text-slate-900 dark:text-[#F4F5F7]">
+                      {formatDuration(activeRecord.duration)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-[#A3AAB5]">File Size</span>
+                    <span className="font-mono text-slate-900 dark:text-[#F4F5F7]">
+                      {formatBytes(activeRecord.size)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-[#A3AAB5]">MIME Type</span>
+                    <span className="font-mono text-slate-900 dark:text-[#F4F5F7] truncate max-w-[170px]">
+                      {activeRecord.mimeType}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-[#A3AAB5]">Created</span>
+                    <span className="text-slate-900 dark:text-[#F4F5F7]">{formatDate(activeRecord.createdAt)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+    </>
   );
 }

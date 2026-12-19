@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Pencil, Scissors, Trash2, X } from 'lucide-react';
+import { Download, Pencil, Scissors, Share2, Trash2, X } from 'lucide-react';
 import type { MediaRecordFull, MediaRecordMeta } from '../types';
 import { formatBytes, formatDate, formatDuration } from '../utils/format';
 
@@ -7,6 +7,7 @@ interface MediaPreviewModalProps {
   record: MediaRecordFull | null;
   onClose: () => void;
   onDownload: (record: MediaRecordMeta) => void;
+  onShare: (record: MediaRecordMeta) => void;
   onRename: (id: string, newName: string) => Promise<void>;
   onDelete: (record: MediaRecordMeta) => void;
   onEditInTools?: (record: MediaRecordMeta) => void;
@@ -16,6 +17,7 @@ export function MediaPreviewModal({
   record,
   onClose,
   onDownload,
+  onShare,
   onRename,
   onDelete,
   onEditInTools,
@@ -171,6 +173,14 @@ export function MediaPreviewModal({
                 Video Tools
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onShare(record)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              Share
+            </button>
             <button
               type="button"
               onClick={() => onDownload(record)}

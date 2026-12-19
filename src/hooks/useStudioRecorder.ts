@@ -12,6 +12,12 @@ import { StudioAudioMixer, type AudioMeterLevels } from '../utils/audioMixer';
 import { buildDefaultFileName, selectAudioCodec, selectVideoCodec, triggerDownload } from '../utils/format';
 import { generateAudioThumbnail, generateVideoThumbnail, captureFrameFromElement } from '../utils/mediaTools';
 
+interface ClickRipple {
+  x: number; // normalized 0..1 on canvas
+  y: number;
+  createdAt: number;
+}
+
 interface UseStudioRecorderParams {
   settings: AppSettings;
   onMediaSaved: (record: MediaRecordFull) => Promise<void>;
@@ -28,6 +34,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [webcamPreviewStream, setWebcamPreviewStream] = useState<MediaStream | null>(null);
+  const [isTestingMic, setIsTestingMic] = useState(false);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hiddenScreenVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -35,24 +42,30 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
   const screenStreamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
+  const testMicStreamRef = useRef<MediaStream | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const mixerRef = useRef<StudioAudioMixer>(new StudioAudioMixer());
+  const testMixerRef = useRef<StudioAudioMixer>(new StudioAudioMixer());
   const settingsRef = useRef<AppSettings>(settings);
   const timerStartRef = useRef<number>(0);
   const accumulatedMsRef = useRef<number>(0);
   const drawRafRef = useRef<number>(0);
   const meterRafRef = useRef<number>(0);
+  const testMeterRafRef = useRef<number>(0);
   const timerIntervalRef = useRef<number | null>(null);
   const countdownIntervalRef = useRef<number | null>(null);
   const currentModeRef = useRef<CaptureMode>('screen');
   const stoppingRef = useRef<boolean>(false);
+  const ripplesRef = useRef<ClickRipple[]>([]);
 
   useEffect(() => {
     settingsRef.current = settings;
     mixerRef.current.setMicVolume(settings.micVolume);
     mixerRef.current.setMicMuted(settings.micMuted || !settings.micEnabled);
+    testMixerRef.current.setMicVolume(settings.micVolume);
+    testMixerRef.current.setMicMuted(settings.micMuted);
   }, [settings]);
 
   const refreshDevices = useCallback(async () => {
@@ -75,6 +88,66 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     }
     return undefined;
   }, [refreshDevices]);
+
+  const stopMicTest = useCallback(() => {
+    if (testMeterRafRef.current) {
+      cancelAnimationFrame(testMeterRafRef.current);
+      testMeterRafRef.current = 0;
+    }
+    testMixerRef.current.dispose();
+    if (testMicStreamRef.current) {
+      testMicStreamRef.current.getTracks().forEach((t) => t.stop());
+      testMicStreamRef.current = null;
+    }
+    setIsTestingMic(false);
+    setLevels((prev) => ({ ...prev, mic: 0 }));
+  }, []);
+
+  const toggleMicTest = useCallback(async () => {
+    if (isTestingMic) {
+      stopMicTest();
+      return;
+    }
+    if (status !== 'idle') return;
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      onError('Microphone testing is not supported in this browser.');
+      return;
+    }
+    try {
+      const s = settingsRef.current;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: s.micDeviceId ? { exact: s.micDeviceId } : undefined,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+        video: false,
+      });
+      testMicStreamRef.current = stream;
+      testMixerRef.current.init({
+        micStream: stream,
+        micVolumePercent: s.micVolume,
+        micMuted: s.micMuted,
+        sampleRate: s.audioSampleRate,
+      });
+      setIsTestingMic(true);
+      void refreshDevices();
+
+      const loop = () => {
+        const l = testMixerRef.current.readLevels();
+        setLevels({ mic: l.mic, system: 0, mixed: l.mic });
+        testMeterRafRef.current = requestAnimationFrame(loop);
+      };
+      testMeterRafRef.current = requestAnimationFrame(loop);
+    } catch (err) {
+      stopMicTest();
+      onError(
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Allow mic access to test input levels.'
+          : 'Microphone unavailable or in use by another app.'
+      );
+    }
+  }, [isTestingMic, onError, refreshDevices, status, stopMicTest]);
 
   // Keep webcam live preview running when user enables webcam in settings
   useEffect(() => {
@@ -141,6 +214,11 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     };
   }, [settings.webcam.enabled, settings.webcam.deviceId, onError, refreshDevices]);
 
+  const registerCanvasClick = useCallback((normX: number, normY: number) => {
+    if (!settingsRef.current.clickEffects) return;
+    ripplesRef.current.push({ x: normX, y: normY, createdAt: performance.now() });
+  }, []);
+
   const stopMeterLoop = useCallback(() => {
     if (meterRafRef.current) {
       cancelAnimationFrame(meterRafRef.current);
@@ -187,20 +265,22 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     if (hiddenScreenVideoRef.current) {
       hiddenScreenVideoRef.current.srcObject = null;
     }
+    ripplesRef.current = [];
     setActiveInfo(null);
   }, [clearTimers, stopMeterLoop]);
 
   useEffect(() => {
     return () => {
+      stopMicTest();
       cleanupStreams();
       if (camStreamRef.current) {
         camStreamRef.current.getTracks().forEach((t) => t.stop());
         camStreamRef.current = null;
       }
     };
-  }, [cleanupStreams]);
+  }, [cleanupStreams, stopMicTest]);
 
-  const startCompositorLoop = useCallback((width: number, height: number) => {
+  const startCompositorLoop = useCallback((width: number, height: number, useCrop: boolean) => {
     cancelAnimationFrame(drawRafRef.current);
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
@@ -216,7 +296,34 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       if (screenVid && screenVid.readyState >= 2) {
-        ctx.drawImage(screenVid, 0, 0, canvas.width, canvas.height);
+        const vw = screenVid.videoWidth || canvas.width;
+        const vh = screenVid.videoHeight || canvas.height;
+        if (useCrop && s.crop.enabled) {
+          const sx = Math.max(0, Math.round(s.crop.x * vw));
+          const sy = Math.max(0, Math.round(s.crop.y * vh));
+          const sw = Math.max(2, Math.min(vw - sx, Math.round(s.crop.w * vw)));
+          const sh = Math.max(2, Math.min(vh - sy, Math.round(s.crop.h * vh)));
+          ctx.drawImage(screenVid, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+        } else {
+          ctx.drawImage(screenVid, 0, 0, canvas.width, canvas.height);
+        }
+      }
+
+      // Click ripple feedback when enabled
+      if (s.clickEffects && ripplesRef.current.length > 0) {
+        const now = performance.now();
+        ripplesRef.current = ripplesRef.current.filter((r) => now - r.createdAt < 550);
+        for (const r of ripplesRef.current) {
+          const progress = (now - r.createdAt) / 550;
+          const radius = 10 + progress * Math.min(canvas.width, canvas.height) * 0.05;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(r.x * canvas.width, r.y * canvas.height, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(108, 99, 255, ${(1 - progress) * 0.9})`;
+          ctx.lineWidth = Math.max(2, Math.round(canvas.width / 320));
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       const camVid = hiddenCamVideoRef.current;
@@ -224,8 +331,14 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         const overlayW = Math.round((canvas.width * s.webcam.sizePercent) / 100);
         const aspect = camVid.videoWidth > 0 ? camVid.videoHeight / camVid.videoWidth : 0.75;
         const overlayH = s.webcam.shape === 'circle' ? overlayW : Math.round(overlayW * aspect);
-        const cx = Math.max(overlayW / 2 + 12, Math.min(canvas.width - overlayW / 2 - 12, s.webcam.xPercent * canvas.width));
-        const cy = Math.max(overlayH / 2 + 12, Math.min(canvas.height - overlayH / 2 - 12, s.webcam.yPercent * canvas.height));
+        const cx = Math.max(
+          overlayW / 2 + 12,
+          Math.min(canvas.width - overlayW / 2 - 12, s.webcam.xPercent * canvas.width)
+        );
+        const cy = Math.max(
+          overlayH / 2 + 12,
+          Math.min(canvas.height - overlayH / 2 - 12, s.webcam.yPercent * canvas.height)
+        );
         const x = cx - overlayW / 2;
         const y = cy - overlayH / 2;
 
@@ -243,7 +356,6 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           ctx.scale(-1, 1);
         }
 
-        // Cover-fit webcam frame inside circle or rectangle
         const vw = camVid.videoWidth || 640;
         const vh = camVid.videoHeight || 480;
         const scale = Math.max(overlayW / vw, overlayH / vh);
@@ -252,7 +364,6 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         ctx.drawImage(camVid, cx - dw / 2, cy - dh / 2, dw, dh);
         ctx.restore();
 
-        // Subtle crisp border ring
         ctx.save();
         ctx.beginPath();
         if (s.webcam.shape === 'circle') {
@@ -273,7 +384,16 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   }, []);
 
   const finalizeRecording = useCallback(
-    async (mode: CaptureMode, mimeType: string, width: number, height: number, fps: number, hasAudio: boolean, sourceLabel: string, durationSec: number) => {
+    async (
+      mode: CaptureMode,
+      mimeType: string,
+      width: number,
+      height: number,
+      fps: number,
+      hasAudio: boolean,
+      sourceLabel: string,
+      durationSec: number
+    ) => {
       setStatus('saving');
       const chunks = chunksRef.current;
       chunksRef.current = [];
@@ -405,6 +525,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const startRecording = useCallback(
     async (mode: CaptureMode) => {
       if (status !== 'idle') return;
+      stopMicTest();
       stoppingRef.current = false;
       currentModeRef.current = mode;
       const s = settingsRef.current;
@@ -521,9 +642,11 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         return;
       }
 
-      // Video / Screen Recording Mode
+      // Video / Screen / Region Recording Mode
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-        onError('Screen recording requires a desktop browser with getDisplayMedia support (Chrome, Edge, or Firefox). On Android, use the native SR Master APK blueprint.');
+        onError(
+          'Screen recording requires a desktop browser with getDisplayMedia support (Chrome, Edge, or Firefox). On Android, build the native SR Master APK from the Builds & CI tab.'
+        );
         return;
       }
 
@@ -555,7 +678,6 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
       screenStreamRef.current = displayStream;
 
-      // Optional microphone stream
       let micStream: MediaStream | null = null;
       if (s.micEnabled) {
         try {
@@ -577,12 +699,14 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
       const videoTrack = displayStream.getVideoTracks()[0];
       const trackSettings = videoTrack.getSettings();
-      const capW = Math.max(2, Math.round((trackSettings.width || preset.width) / 2) * 2);
-      const capH = Math.max(2, Math.round((trackSettings.height || preset.height) / 2) * 2);
+      const rawW = Math.max(2, Math.round((trackSettings.width || preset.width) / 2) * 2);
+      const rawH = Math.max(2, Math.round((trackSettings.height || preset.height) / 2) * 2);
+      const useCrop = mode === 'region' || s.crop.enabled;
+      const capW = useCrop ? Math.max(2, Math.round((rawW * s.crop.w) / 2) * 2) : rawW;
+      const capH = useCrop ? Math.max(2, Math.round((rawH * s.crop.h) / 2) * 2) : rawH;
       const capFps = Math.round(trackSettings.frameRate || s.frameRate);
       const sourceLabel = videoTrack.label || 'Display Capture';
 
-      // Mount hidden video element for compositor canvas & preview
       if (!hiddenScreenVideoRef.current) {
         const v = document.createElement('video');
         v.muted = true;
@@ -592,9 +716,8 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       hiddenScreenVideoRef.current.srcObject = displayStream;
       await hiddenScreenVideoRef.current.play().catch(() => {});
 
-      startCompositorLoop(capW, capH);
+      startCompositorLoop(capW, capH, useCrop);
 
-      // Mix audio streams
       const mixedAudioStream = mixerRef.current.init({
         micStream,
         systemStream: s.systemAudioEnabled ? displayStream : null,
@@ -612,9 +735,9 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
       const beginActualRecording = () => {
         if (!screenStreamRef.current) return;
-        // If webcam overlay is enabled, record the composited canvas stream so webcam is genuinely burned in.
-        // Otherwise use raw display track for crispest hardware-accelerated encoding.
-        const useCanvas = settingsRef.current.webcam.enabled && previewCanvasRef.current;
+        const useCanvas = Boolean(
+          previewCanvasRef.current && (settingsRef.current.webcam.enabled || useCrop || settingsRef.current.clickEffects)
+        );
         const vidTracks = useCanvas
           ? previewCanvasRef.current!.captureStream(capFps).getVideoTracks()
           : [videoTrack];
@@ -648,7 +771,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
             capH,
             capFps,
             audioTracks.length > 0,
-            sourceLabel,
+            useCrop ? `${sourceLabel} (Region)` : sourceLabel,
             durationSec
           );
         };
@@ -657,7 +780,6 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           stopRecording();
         };
 
-        // Graceful stop if user clicks browser's native "Stop sharing" button or permission revoked
         videoTrack.addEventListener(
           'ended',
           () => {
@@ -678,10 +800,10 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           width: capW,
           height: capH,
           fps: capFps,
-          label: sourceLabel,
+          label: useCrop ? `${sourceLabel} (Region)` : sourceLabel,
           hasSystemAudio: hasSysAudio,
           hasMicAudio,
-          hasWebcam: Boolean(useCanvas),
+          hasWebcam: settingsRef.current.webcam.enabled,
           mimeType: rec.mimeType || codec.mimeType || 'video/webm',
         });
 
@@ -720,6 +842,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       startCompositorLoop,
       startMeterLoop,
       status,
+      stopMicTest,
       stopRecording,
     ]
   );
@@ -764,7 +887,11 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     audioDevices,
     videoDevices,
     webcamPreviewStream,
+    isTestingMic,
+    toggleMicTest,
+    stopMicTest,
     previewCanvasRef,
+    registerCanvasClick,
     startRecording,
     pauseRecording,
     resumeRecording,
