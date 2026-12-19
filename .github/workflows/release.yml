@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   android-apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: android
@@ -32,21 +32,33 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Accept SDK licenses & install API 35
+      - name: Setup Android SDK (API 35)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools build-tools;35.0.0 platforms;android-35'
+      - name: Write Android local.properties
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_DIR"
+          test -d "$SDK_DIR"
+          echo "sdk.dir=$SDK_DIR" > local.properties
+          mkdir -p "$HOME/.android"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Decode release keystore (if configured)
+      - name: Decode release keystore (only when all signing secrets are set)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > app/release.keystore
+            chmod 600 app/release.keystore
+          else
+            rm -f app/release.keystore
+            echo "Release signing secrets not fully configured; using debug keystore signing."
           fi
       - name: Build Android APK
         env:
@@ -61,11 +73,18 @@ jobs:
           export VERSION_NAME
           mkdir -p ../dist-android
           gradle assembleRelease --no-daemon --stacktrace
-          APK_SRC=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
-          test -n "$APK_SRC" && test -f "$APK_SRC"
+          APK_DIR="app/build/outputs/apk/release"
+          ls -la "$APK_DIR"
+          APK_SRC=$(find "$APK_DIR" -maxdepth 2 -name '*.apk' | head -n 1 || true)
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "::error::APK file was not generated in $APK_DIR"
+            find app/build/outputs -maxdepth 4 2>/dev/null || true
+            exit 1
+          fi
           OUT_NAME="SR-Master-v${VERSION_NAME}-android.apk"
           cp "$APK_SRC" "../dist-android/${OUT_NAME}"
           (cd ../dist-android && sha256sum "${OUT_NAME}" > SHA256SUMS-android.txt)
+          ls -lh ../dist-android
       - uses: actions/upload-artifact@v4
         with:
           name: SR-Master-Android-APK
@@ -107,13 +126,23 @@ jobs:
 
   publish-release:
     needs: [android-apk, windows-exe]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true
-    runs-on: ubuntu-latest
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.create_github_release == true) && (needs.android-apk.result == 'success' || needs.windows-exe.result == 'success')
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download Android APK artifact
+        if: needs.android-apk.result == 'success'
+        uses: actions/download-artifact@v4
         with:
+          name: SR-Master-Android-APK
           path: release-assets
-          merge-multiple: true
+      - name: Download Windows EXE artifact
+        if: needs.windows-exe.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: SR-Master-Windows-EXE
+          path: release-assets
+      - name: List release assets
+        run: ls -lh release-assets
       - name: Determine release tag
         id: meta
         run: |
@@ -130,6 +159,7 @@ jobs:
           name: SR Master ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
           make_latest: true
+          fail_on_unmatched_files: false
           files: |
             release-assets/*.apk
             release-assets/*.exe

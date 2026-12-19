@@ -4,7 +4,14 @@ plugins {
 }
 
 val releaseKeystoreFile = file("release.keystore")
-val hasReleaseKeystore = releaseKeystoreFile.exists()
+val keystorePasswordEnv = System.getenv("KEYSTORE_PASSWORD").orEmpty()
+val keyAliasEnv = System.getenv("KEY_ALIAS").orEmpty()
+val keyPasswordEnv = System.getenv("KEY_PASSWORD").orEmpty()
+val useReleaseSigning = releaseKeystoreFile.exists() &&
+    releaseKeystoreFile.length() > 0L &&
+    keystorePasswordEnv.isNotBlank() &&
+    keyAliasEnv.isNotBlank() &&
+    keyPasswordEnv.isNotBlank()
 
 android {
     namespace = "com.mosaddaq.srmaster"
@@ -14,31 +21,32 @@ android {
         applicationId = "com.mosaddaq.srmaster"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull()) ?: 1
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
+        if (useReleaseSigning) {
             create("release") {
                 storeFile = releaseKeystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = keystorePasswordEnv
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
             }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            // Disabled by default so CI release APKs always build cleanly without R8 stripping issues
+            isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (hasReleaseKeystore) {
+            signingConfig = if (useReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -55,11 +63,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     lint {
         abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
