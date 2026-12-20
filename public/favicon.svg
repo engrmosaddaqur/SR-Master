@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" fill="none">
+  <defs>
+    <linearGradient id="srGrad" x1="12" y1="12" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6C63FF" />
+      <stop offset="52%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#00E5C4" />
+    </linearGradient>
+    <radialGradient id="recGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF5C6C" />
+      <stop offset="100%" stop-color="#E11D48" />
+    </radialGradient>
+  </defs>
+  <rect width="108" height="108" rx="24" fill="#0B0E17" />
+  <!-- Chamfered digital viewfinder frame -->
+  <path d="M29 14 H79 L94 29 V79 L79 94 H29 L14 79 V29 Z" stroke="url(#srGrad)" stroke-width="4" stroke-linejoin="round" />
+  <!-- Corner digital reticle accents -->
+  <path d="M22 33 V26 L29 19 H37 M71 19 H79 L86 26 V33 M86 75 V82 L79 89 H71 M37 89 H29 L22 82 V75" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.8" />
+  <!-- Hexagonal digital aperture -->
+  <polygon points="54,27 77,40.5 77,67.5 54,81 31,67.5 31,40.5" fill="#131926" stroke="url(#srGrad)" stroke-width="3.2" stroke-linejoin="round" />
+  <!-- Aperture shutter blades -->
+  <path d="M54 27 L64 46 M77 40.5 L62 56 M77 67.5 L54 63 M54 81 L44 62 M31 67.5 L46 52 M31 40.5 L54 45" stroke="url(#srGrad)" stroke-width="2.2" stroke-linecap="round" />
+  <!-- Radiant REC core -->
+  <circle cx="54" cy="54" r="12" fill="url(#recGlow)" />
+  <circle cx="50" cy="50" r="3.5" fill="#FFFFFF" opacity="0.48" />
+</svg>

@@ -59,7 +59,7 @@ import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaPreviewModal } from './components/MediaPreviewModal';
 
-const APP_ICON_SRC = '/src/assets/images/sr_master_app_icon_1797699405074.jpg';
+const APP_ICON_SRC = '/sr-master-icon.png';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },

@@ -2,32 +2,832 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="SR Master v1.0.0 — Mosaddaq"
-        Height="560" Width="920"
-        Background="#111318"
-        WindowStartupLocation="CenterScreen">
-    <Grid Margin="28">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        Icon="pack://application:,,,/SRMaster.ico"
+        Width="1120" Height="680"
+        MinWidth="960" MinHeight="600"
+        Background="{DynamicResource WindowBg}"
+        Foreground="{DynamicResource TextPrimary}"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI">
 
-        <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock Text="SR Master" FontSize="26" FontWeight="Bold" Foreground="#F4F5F7" />
-            <TextBlock Text="  v1.0.0 · Windows Studio" FontSize="13" Foreground="#A3AAB5" VerticalAlignment="Bottom" Margin="4,0,0,4" />
-        </StackPanel>
+    <Window.Resources>
+        <!-- Theme Brushes (Default: Dark, matching SR Master design tokens) -->
+        <SolidColorBrush x:Key="WindowBg" Color="#111318" />
+        <SolidColorBrush x:Key="SidebarBg" Color="#161920" />
+        <SolidColorBrush x:Key="CardBg" Color="#191D24" />
+        <SolidColorBrush x:Key="CardAltBg" Color="#222833" />
+        <SolidColorBrush x:Key="CardHoverBg" Color="#242B37" />
+        <SolidColorBrush x:Key="BorderBrushTheme" Color="#282E3A" />
+        <SolidColorBrush x:Key="DashedStroke" Color="#353C4B" />
+        <SolidColorBrush x:Key="TextPrimary" Color="#F4F5F7" />
+        <SolidColorBrush x:Key="TextSecondary" Color="#A3AAB5" />
+        <SolidColorBrush x:Key="TextMuted" Color="#747D8C" />
+        <SolidColorBrush x:Key="AccentPrimary" Color="#6C63FF" />
+        <SolidColorBrush x:Key="AccentHover" Color="#5B52EE" />
+        <SolidColorBrush x:Key="AccentTeal" Color="#00C9A7" />
+        <SolidColorBrush x:Key="Danger" Color="#FF4545" />
+        <SolidColorBrush x:Key="DangerHover" Color="#E03131" />
+        <SolidColorBrush x:Key="Warning" Color="#F59E0B" />
+        <SolidColorBrush x:Key="Sky" Color="#38BDF8" />
+        <SolidColorBrush x:Key="Rose" Color="#F43F5E" />
+        <SolidColorBrush x:Key="ProgressTrack" Color="#262C37" />
 
-        <Border Grid.Row="1" Margin="0,24" CornerRadius="16" Background="#191D24" BorderBrush="#2C3340" BorderThickness="1">
-            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <TextBlock x:Name="StatusText" Text="Ready to capture display" FontSize="16" Foreground="#A3AAB5" HorizontalAlignment="Center" />
-                <TextBlock x:Name="TimerText" Text="00:00:00" FontSize="48" FontFamily="Consolas" FontWeight="Bold" Foreground="#F4F5F7" Margin="0,12,0,0" HorizontalAlignment="Center" />
-            </StackPanel>
+        <!-- Primary Indigo Rounded Button -->
+        <Style x:Key="PrimaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource AccentPrimary}" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="16,9" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentHover}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.42" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Secondary Dark/Light Surface Button -->
+        <Style x:Key="SecondaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardAltBg}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="14,9" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource CardHoverBg}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.85" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Danger Record/Stop Button -->
+        <Style x:Key="DangerBtn" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource Danger}" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="18,10" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource DangerHover}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Sidebar Nav Button -->
+        <Style x:Key="NavBtn" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="Margin" Value="0,2" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.92" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Home 3x2 Icon Grid Tile Button -->
+        <Style x:Key="TileBtn" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="14">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource CardHoverBg}" />
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentPrimary}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Subtle Link Button -->
+        <Style x:Key="LinkBtn" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Chip / Option Pill Button -->
+        <Style x:Key="ChipBtn" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardAltBg}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Crisp Square Icon Button (Theme Toggle etc.) -->
+        <Style x:Key="IconBtn" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource CardHoverBg}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Clean Dark/Light ScrollBar -->
+        <Style TargetType="ScrollViewer">
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- LEFT SIDEBAR -->
+        <Border Grid.Column="0" Background="{DynamicResource SidebarBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <!-- Brand Header -->
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Height="60" Margin="16,0" VerticalAlignment="Center">
+                    <Image Source="pack://application:,,,/SRMaster.ico" Width="34" Height="34" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="SR Master" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Footer -->
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,1,0,0" Padding="18,12">
+                    <StackPanel>
+                        <TextBlock Text="SR Master v1.0.0" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+                        <TextBlock Text="by Mosaddaq" FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Navigation Items -->
+                <StackPanel Margin="12,10,12,0">
+                    <Button x:Name="NavHome" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="home">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconHome" Data="M3,10 L12,3 L21,10 L21,20 C21,20.6 20.6,21 20,21 L15,21 L15,14 L9,14 L9,21 L4,21 C3.4,21 3,20.6 3,20 Z" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextHome" Text="Home" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavRecord" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="record">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconRecord" Data="M3,5 L21,5 L21,16 L3,16 Z M8,20 L16,20 M12,16 L12,20" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextRecord" Text="Screen Recorder" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavAudio" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="audio">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconAudio" Data="M12,3 C10.3,3 9,4.3 9,6 L9,11 C9,12.7 10.3,14 12,14 C13.7,14 15,12.7 15,11 L15,6 C15,4.3 13.7,3 12,3 Z M5,11 C5,14.9 8.1,18 12,18 C15.9,18 19,14.9 19,11 M12,18 L12,21 M9,21 L15,21" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextAudio" Text="Audio Recorder" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavScreenshot" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="screenshot">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconScreenshot" Data="M4,7 L7.5,7 L9.5,4.5 L14.5,4.5 L16.5,7 L20,7 L20,19 L4,19 Z M12,10 C10.3,10 9,11.3 9,13 C9,14.7 10.3,16 12,16 C13.7,16 15,14.7 15,13 C15,11.3 13.7,10 12,10 Z" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextScreenshot" Text="Screenshot" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavLibrary" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="library">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconLibrary" Data="M3,6 L9.5,6 L11.5,8.5 L21,8.5 L21,19 L3,19 Z" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextLibrary" Text="Video Library" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavTools" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="tools">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconTools" Data="M6,3 A3,3 0 1,1 6,9 A3,3 0 1,1 6,3 M6,15 A3,3 0 1,1 6,21 A3,3 0 1,1 6,15 M8.5,7.8 L20,19 M8.5,16.2 L20,5" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextTools" Text="Video Tools" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavSettings" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="settings">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconSettings" Data="M12,9 A3,3 0 1,1 12,15 A3,3 0 1,1 12,9 M12,3 L12,5 M12,19 L12,21 M3,12 L5,12 M19,12 L21,12 M5.6,5.6 L7,7 M17,17 L18.4,18.4 M18.4,5.6 L17,7 M7,17 L5.6,18.4" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextSettings" Text="Settings" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="NavAbout" Style="{StaticResource NavBtn}" Click="Nav_Click" Tag="about">
+                        <StackPanel Orientation="Horizontal">
+                            <Path x:Name="NavIconAbout" Data="M12,3 A9,9 0 1,1 12,21 A9,9 0 1,1 12,3 M12,11 L12,16 M12,8 L12,8.5" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,11,0" />
+                            <TextBlock x:Name="NavTextAbout" Text="About" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
         </Border>
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center">
-            <Button x:Name="StartBtn" Content="Start Recording" Padding="24,12" Margin="6" Background="#FF4545" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Click="StartBtn_Click" />
-            <Button x:Name="PauseBtn" Content="Pause" Padding="20,12" Margin="6" Background="#222833" Foreground="#F4F5F7" BorderThickness="0" IsEnabled="False" Click="PauseBtn_Click" />
-            <Button x:Name="StopBtn" Content="Stop &amp; Save" Padding="24,12" Margin="6" Background="#6C63FF" Foreground="White" FontWeight="SemiBold" BorderThickness="0" IsEnabled="False" Click="StopBtn_Click" />
-        </StackPanel>
+        <!-- RIGHT MAIN AREA -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="60" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="34" />
+            </Grid.RowDefinitions>
+
+            <!-- TOP HEADER BAR -->
+            <Border Grid.Row="0" Background="{DynamicResource WindowBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1" Padding="24,0">
+                <DockPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitle" Text="Home" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" DockPanel.Dock="Left" />
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right">
+                        <!-- Live Recording Pill -->
+                        <Border x:Name="LiveBadge" Visibility="Collapsed" Background="#33FF4545" BorderBrush="#66FF4545" BorderThickness="1" CornerRadius="14" Padding="10,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="7" Height="7" Fill="#FF4545" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LiveBadgeText" Text="REC 00:00:00" FontSize="11.5" FontWeight="Bold" FontFamily="Consolas" Foreground="#FF4545" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Quick Floating Button Launcher -->
+                        <Button x:Name="FloatToggleBtn" Style="{StaticResource SecondaryBtn}" Padding="11,6" Margin="0,0,8,0" ToolTip="Show or hide floating record circle" Click="FloatToggleBtn_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="8" Height="8" Fill="#FF4545" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Float" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Theme Toggle -->
+                        <Button x:Name="ThemeToggleBtn" Style="{StaticResource IconBtn}" ToolTip="Switch Light / Dark theme" Click="ThemeToggleBtn_Click">
+                            <Path x:Name="ThemeToggleIcon" Data="M12,7 A5,5 0 1,1 12,17 A5,5 0 1,1 12,7 M12,2 L12,4 M12,20 L12,22 M2,12 L4,12 M20,12 L22,12 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M19.1,4.9 L17.7,6.3 M6.3,17.7 L4.9,19.1" Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource TextSecondary}" StrokeThickness="1.8" />
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- MAIN CONTENT AREA -->
+            <Grid Grid.Row="1" Margin="20,16">
+
+                <!-- ============ 1. HOME VIEW (ZERO-SCROLL, MATCHES SCREENSHOT) ============ -->
+                <Grid x:Name="ViewHome" Visibility="Visible">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Hero Card -->
+                    <Border Grid.Row="0" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="20,16" Margin="0,0,0,14">
+                        <DockPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                                <Image Source="pack://application:,,,/SRMaster.ico" Width="52" Height="52" Margin="0,0,16,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="SR Master Studio" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
+                                    <TextBlock x:Name="HomeHeroMeta" Text="1080P · 30 FPS · AVI/MJPG" FontSize="12.5" FontFamily="Consolas" Foreground="{DynamicResource TextSecondary}" Margin="0,3,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right">
+                                <Button Style="{StaticResource PrimaryBtn}" Margin="0,0,10,0" Padding="18,10" Click="QuickRecord_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M3,7 L15,7 L15,17 L3,17 Z M15,10 L21,7 L21,17 L15,14 Z" Width="15" Height="15" Stretch="Uniform" Stroke="#FFFFFF" StrokeThickness="1.9" StrokeLineJoin="Round" Margin="0,0,8,0" />
+                                        <TextBlock Text="Record" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SecondaryBtn}" Padding="16,10" Click="QuickScreenshot_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M4,7 L7.5,7 L9.5,4.5 L14.5,4.5 L16.5,7 L20,7 L20,19 L4,19 Z M12,10 C10.3,10 9,11.3 9,13 C9,14.7 10.3,16 12,16 C13.7,16 15,14.7 15,13 C15,11.3 13.7,10 12,10 Z" Width="15" Height="15" Stretch="Uniform" Stroke="{DynamicResource TextPrimary}" StrokeThickness="1.8" StrokeLineJoin="Round" Margin="0,0,8,0" />
+                                        <TextBlock Text="Screenshot" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- 4-Stat Strip -->
+                    <UniformGrid Grid.Row="1" Columns="4" Margin="-6,0,-6,10">
+                        <!-- Videos -->
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="12" Padding="16,13" Margin="6,0">
+                            <StackPanel>
+                                <Path Data="M3,7 L15,7 L15,17 L3,17 Z M15,10 L21,7 L21,17 L15,14 Z" Width="15" Height="15" Stretch="Uniform" Stroke="#6C63FF" StrokeThickness="2" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                                <TextBlock x:Name="StatVideosCount" Text="0" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
+                                <TextBlock Text="Videos" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,1,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Storage -->
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="12" Padding="16,13" Margin="6,0">
+                            <StackPanel>
+                                <Path Data="M4,5 L20,5 L22,12 L22,19 L2,19 L2,12 Z M2,12 L22,12" Width="15" Height="15" Stretch="Uniform" Stroke="#00C9A7" StrokeThickness="2" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                                <TextBlock x:Name="StatStorageText" Text="0 B" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
+                                <Grid Height="4" Margin="0,8,0,0">
+                                    <Border Background="{DynamicResource ProgressTrack}" CornerRadius="2" />
+                                    <Border x:Name="StatStorageBar" Background="#00C9A7" CornerRadius="2" HorizontalAlignment="Left" Width="0" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Resolution -->
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="12" Padding="16,13" Margin="6,0">
+                            <StackPanel>
+                                <Path Data="M4,7 L20,7 M4,12 L20,12 M4,17 L20,17 M9,5 L9,9 M15,10 L15,14 M11,15 L11,19" Width="15" Height="15" Stretch="Uniform" Stroke="#38BDF8" StrokeThickness="2" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                                <TextBlock x:Name="StatResolution" Text="1080P" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
+                                <TextBlock x:Name="StatFps" Text="30 FPS" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,1,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Audio -->
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="12" Padding="16,13" Margin="6,0">
+                            <StackPanel>
+                                <Path Data="M12,3 C10.3,3 9,4.3 9,6 L9,11 C9,12.7 10.3,14 12,14 C13.7,14 15,12.7 15,11 L15,6 C15,4.3 13.7,3 12,3 Z M5,11 C5,14.9 8.1,18 12,18 C15.9,18 19,14.9 19,11" Width="15" Height="15" Stretch="Uniform" Stroke="#FF4545" StrokeThickness="2" HorizontalAlignment="Left" Margin="0,0,0,8" />
+                                <TextBlock x:Name="StatAudioMode" Text="Mic+Sys" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
+                                <TextBlock Text="48 kHz WAV" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,1,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+
+                    <!-- Bottom Split: 3x2 Icon Grid + Last Capture -->
+                    <Grid Grid.Row="2" Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2.6*" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- 3x2 Icon Grid -->
+                        <UniformGrid Grid.Column="0" Columns="3" Rows="2" Margin="-6,-2,6,-6">
+                            <Button Style="{StaticResource TileBtn}" Click="Nav_Click" Tag="record">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#252745" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Path Data="M3,5 L21,5 L21,16 L3,16 Z M8,20 L16,20 M12,16 L12,20" Width="22" Height="22" Stretch="Uniform" Stroke="#6C63FF" StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Border>
+                                    <TextBlock Text="Screen" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Display capture" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource TileBtn}" Click="Nav_Click" Tag="audio">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#163233" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Path Data="M12,3 C10.3,3 9,4.3 9,6 L9,11 C9,12.7 10.3,14 12,14 C13.7,14 15,12.7 15,11 L15,6 C15,4.3 13.7,3 12,3 Z M5,11 C5,14.9 8.1,18 12,18 C15.9,18 19,14.9 19,11 M12,18 L12,21" Width="22" Height="22" Stretch="Uniform" Stroke="#00C9A7" StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Border>
+                                    <TextBlock Text="Audio" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Mic &amp; system" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource TileBtn}" Click="Nav_Click" Tag="screenshot">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#332917" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Path Data="M4,7 L7.5,7 L9.5,4.5 L14.5,4.5 L16.5,7 L20,7 L20,19 L4,19 Z M12,10 C10.3,10 9,11.3 9,13 C9,14.7 10.3,16 12,16 C13.7,16 15,14.7 15,13 C15,11.3 13.7,10 12,10 Z" Width="22" Height="22" Stretch="Uniform" Stroke="#F59E0B" StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Border>
+                                    <TextBlock Text="Shots" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Clean PNG" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource TileBtn}" Click="Nav_Click" Tag="library">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#162E3D" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Path Data="M3,6 L9.5,6 L11.5,8.5 L21,8.5 L21,19 L3,19 Z" Width="22" Height="22" Stretch="Uniform" Stroke="#38BDF8" StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Border>
+                                    <TextBlock Text="Library" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="TileLibrarySub" Text="0 items" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource TileBtn}" Click="Nav_Click" Tag="tools">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#331F2C" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Path Data="M6,3 A3,3 0 1,1 6,9 A3,3 0 1,1 6,3 M6,15 A3,3 0 1,1 6,21 A3,3 0 1,1 6,15 M8.5,7.8 L20,19 M8.5,16.2 L20,5" Width="22" Height="22" Stretch="Uniform" Stroke="#F43F5E" StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Border>
+                                    <TextBlock Text="Tools" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Files &amp; folders" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource TileBtn}" Click="LaunchOverlayTools_Click">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <Border Width="48" Height="48" CornerRadius="12" Background="#252745" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                        <Path Data="M4,20 L8,19 L19,8 L16,5 L5,16 Z M13.5,7.5 L16.5,10.5" Width="22" Height="22" Stretch="Uniform" Stroke="#818CF8" StrokeThickness="1.9" StrokeLineJoin="Round" />
+                                    </Border>
+                                    <TextBlock Text="Overlay" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Float &amp; mark" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </Button>
+                        </UniformGrid>
+
+                        <!-- Right: Last Capture Card -->
+                        <Border Grid.Column="1" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="16" Margin="6,4,0,0">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                                    <TextBlock Text="Last Capture" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" DockPanel.Dock="Left" />
+                                    <Button Style="{StaticResource LinkBtn}" Content="View All" HorizontalAlignment="Right" DockPanel.Dock="Right" Click="Nav_Click" Tag="library" />
+                                </DockPanel>
+
+                                <Grid Grid.Row="1">
+                                    <Rectangle RadiusX="12" RadiusY="12" Stroke="{DynamicResource DashedStroke}" StrokeThickness="1.4" StrokeDashArray="4 3" Fill="Transparent" />
+
+                                    <!-- Empty State -->
+                                    <StackPanel x:Name="LastCaptureEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="14">
+                                        <Path Data="M3,5 L21,5 L21,16 L3,16 Z M8,20 L16,20 M12,16 L12,20" Width="28" Height="28" Stretch="Uniform" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" Margin="0,0,0,10" />
+                                        <TextBlock Text="No captures yet" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,0,0,12" />
+                                        <Button Style="{StaticResource PrimaryBtn}" Padding="16,8" Click="QuickRecord_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="M3,7 L15,7 L15,17 L3,17 Z M15,10 L21,7 L21,17 L15,14 Z" Width="13" Height="13" Stretch="Uniform" Stroke="#FFFFFF" StrokeThickness="2" Margin="0,0,6,0" />
+                                                <TextBlock Text="Start" FontSize="12.5" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+
+                                    <!-- Populated State -->
+                                    <StackPanel x:Name="LastCaptureFilled" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16">
+                                        <Border Width="48" Height="48" CornerRadius="12" Background="#252745" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                            <Path Data="M8,5 L19,12 L8,19 Z" Width="18" Height="18" Stretch="Uniform" Fill="#6C63FF" />
+                                        </Border>
+                                        <TextBlock x:Name="LastCaptureName" Text="SR_Master.avi" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Center" />
+                                        <TextBlock x:Name="LastCaptureMeta" Text="0 MB · Today" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,4,0,14" />
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <Button Style="{StaticResource PrimaryBtn}" Padding="14,7" Margin="0,0,6,0" Content="Open" Click="OpenLastCapture_Click" />
+                                            <Button Style="{StaticResource SecondaryBtn}" Padding="12,7" Content="Folder" Click="OpenVideosFolder_Click" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- ============ 2. SCREEN RECORDER VIEW ============ -->
+                <Grid x:Name="ViewRecord" Visibility="Collapsed">
+                    <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="16" Padding="32" MaxWidth="760" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Border Background="{DynamicResource CardAltBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="14,6" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="RecStatusDot" Width="8" Height="8" Fill="#6C63FF" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StatusText" Text="Ready to capture display" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}" />
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="TimerText" Text="00:00:00" FontSize="58" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                            <TextBlock x:Name="RecProfileText" Text="Primary Display · 1080P · 30 FPS · Mic + System Audio" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,0,0,22" />
+
+                            <!-- Quick Option Pills -->
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,26">
+                                <Button x:Name="PillMic" Style="{StaticResource ChipBtn}" Content="Mic: ON" Click="ToggleMic_Click" />
+                                <Button x:Name="PillSys" Style="{StaticResource ChipBtn}" Content="System: ON" Click="ToggleSys_Click" />
+                                <Button x:Name="PillCursor" Style="{StaticResource ChipBtn}" Content="Cursor: ON" Click="ToggleCursor_Click" />
+                                <Button x:Name="PillFloat" Style="{StaticResource ChipBtn}" Content="Float Button: ON" Click="ToggleAutoFloat_Click" />
+                            </StackPanel>
+
+                            <!-- Transport Controls -->
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button x:Name="StartBtn" Style="{StaticResource DangerBtn}" Padding="24,12" Margin="6,0" Content="Start Recording" Click="StartBtn_Click" />
+                                <Button x:Name="PauseBtn" Style="{StaticResource SecondaryBtn}" Padding="20,12" Margin="6,0" Content="Pause" IsEnabled="False" Click="PauseBtn_Click" />
+                                <Button x:Name="StopBtn" Style="{StaticResource PrimaryBtn}" Padding="22,12" Margin="6,0" Content="Stop &amp; Save" IsEnabled="False" Click="StopBtn_Click" />
+                            </StackPanel>
+
+                            <Border Background="{DynamicResource CardAltBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,24,0,0" MaxWidth="580">
+                                <TextBlock Text="When recording starts, a draggable red floating circle appears on the middle-right edge of your screen. It uses Windows WDA_EXCLUDEFROMCAPTURE so the button, menu, and toolbar NEVER appear in your video — only markings drawn with Tools are recorded."
+                                           FontSize="11.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ============ 3. AUDIO RECORDER VIEW ============ -->
+                <Grid x:Name="ViewAudio" Visibility="Collapsed">
+                    <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="16" Padding="32" MaxWidth="680" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Border Width="64" Height="64" CornerRadius="18" Background="#163233" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                <Path Data="M12,3 C10.3,3 9,4.3 9,6 L9,11 C9,12.7 10.3,14 12,14 C13.7,14 15,12.7 15,11 L15,6 C15,4.3 13.7,3 12,3 Z M5,11 C5,14.9 8.1,18 12,18 C15.9,18 19,14.9 19,11 M12,18 L12,21" Width="28" Height="28" Stretch="Uniform" Stroke="#00C9A7" StrokeThickness="2" />
+                            </Border>
+                            <TextBlock Text="Audio Recorder (WAV)" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="AudioStatusText" Text="Ready to capture 48 kHz microphone &amp; system audio" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,4,0,18" />
+                            <TextBlock x:Name="AudioTimerText" Text="00:00:00" FontSize="48" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" Margin="0,0,0,22" />
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button x:Name="AudioStartBtn" Style="{StaticResource PrimaryBtn}" Padding="24,11" Margin="6,0" Content="Start Audio" Click="AudioStartBtn_Click" />
+                                <Button x:Name="AudioPauseBtn" Style="{StaticResource SecondaryBtn}" Padding="18,11" Margin="6,0" Content="Pause" IsEnabled="False" Click="PauseBtn_Click" />
+                                <Button x:Name="AudioStopBtn" Style="{StaticResource DangerBtn}" Padding="22,11" Margin="6,0" Content="Stop &amp; Save" IsEnabled="False" Click="StopBtn_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ============ 4. SCREENSHOT VIEW ============ -->
+                <Grid x:Name="ViewScreenshot" Visibility="Collapsed">
+                    <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="16" Padding="32" MaxWidth="680" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Border Width="64" Height="64" CornerRadius="18" Background="#332917" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                <Path Data="M4,7 L7.5,7 L9.5,4.5 L14.5,4.5 L16.5,7 L20,7 L20,19 L4,19 Z M12,10 C10.3,10 9,11.3 9,13 C9,14.7 10.3,16 12,16 C13.7,16 15,14.7 15,13 C15,11.3 13.7,10 12,10 Z" Width="28" Height="28" Stretch="Uniform" Stroke="#F59E0B" StrokeThickness="2" />
+                            </Border>
+                            <TextBlock Text="Instant Screenshot (PNG)" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="ShotStatusText" Text="Saves directly to Pictures\SRMaster with floating controls excluded" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,4,0,22" />
+
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button Style="{StaticResource PrimaryBtn}" Padding="22,11" Margin="6,0" Content="Capture Clean PNG" Click="QuickScreenshot_Click" />
+                                <Button Style="{StaticResource SecondaryBtn}" Padding="18,11" Margin="6,0" Content="Open Shots Folder" Click="OpenShotsFolder_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ============ 5. VIDEO LIBRARY VIEW ============ -->
+                <Grid x:Name="ViewLibrary" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                            <Button x:Name="FilterAllBtn" Style="{StaticResource ChipBtn}" Content="All" Click="Filter_Click" Tag="all" />
+                            <Button x:Name="FilterVideoBtn" Style="{StaticResource ChipBtn}" Content="Videos" Click="Filter_Click" Tag="video" />
+                            <Button x:Name="FilterAudioBtn" Style="{StaticResource ChipBtn}" Content="Audio" Click="Filter_Click" Tag="audio" />
+                            <Button x:Name="FilterShotBtn" Style="{StaticResource ChipBtn}" Content="Shots" Click="Filter_Click" Tag="shot" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource SecondaryBtn}" Padding="12,6" Margin="0,0,8,0" Content="Refresh" Click="RefreshLibrary_Click" />
+                            <Button Style="{StaticResource SecondaryBtn}" Padding="12,6" Content="Open Folder" Click="OpenVideosFolder_Click" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="10">
+                        <Grid>
+                            <TextBlock x:Name="LibraryEmptyText" Text="No recordings or screenshots saved yet." FontSize="13.5" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <ScrollViewer x:Name="LibraryScroll" Visibility="Collapsed">
+                                <StackPanel x:Name="LibraryListPanel" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ============ 6. VIDEO TOOLS VIEW ============ -->
+                <Grid x:Name="ViewTools" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <UniformGrid Grid.Row="0" Columns="2" Rows="2" Margin="-6">
+                        <Button Style="{StaticResource TileBtn}" Height="150" Click="LaunchOverlayTools_Click">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="48" Height="48" CornerRadius="12" Background="#252745" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                    <Path Data="M4,20 L8,19 L19,8 L16,5 L5,16 Z" Width="22" Height="22" Stretch="Uniform" Stroke="#6C63FF" StrokeThickness="2" />
+                                </Border>
+                                <TextBlock Text="Floating Button &amp; Mark" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Draw live arrows, boxes &amp; notes" FontSize="12" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource TileBtn}" Height="150" Click="QuickScreenshot_Click">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="48" Height="48" CornerRadius="12" Background="#332917" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                    <Path Data="M4,7 L7.5,7 L9.5,4.5 L14.5,4.5 L16.5,7 L20,7 L20,19 L4,19 Z" Width="22" Height="22" Stretch="Uniform" Stroke="#F59E0B" StrokeThickness="2" />
+                                </Border>
+                                <TextBlock Text="Clean Screenshot" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Captures PNG without floating UI" FontSize="12" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource TileBtn}" Height="150" Click="OpenVideosFolder_Click">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="48" Height="48" CornerRadius="12" Background="#162E3D" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                    <Path Data="M3,6 L9.5,6 L11.5,8.5 L21,8.5 L21,19 L3,19 Z" Width="22" Height="22" Stretch="Uniform" Stroke="#38BDF8" StrokeThickness="2" />
+                                </Border>
+                                <TextBlock Text="Open Videos Folder" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Videos\SRMaster" FontSize="12" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource TileBtn}" Height="150" Click="OpenShotsFolder_Click">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="48" Height="48" CornerRadius="12" Background="#163233" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                    <Path Data="M4,5 L20,5 L20,19 L4,19 Z M4,15 L9,10 L14,15 L17,12 L20,15" Width="22" Height="22" Stretch="Uniform" Stroke="#00C9A7" StrokeThickness="2" />
+                                </Border>
+                                <TextBlock Text="Open Screenshots Folder" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+                                <TextBlock Text="Pictures\SRMaster" FontSize="12" Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </UniformGrid>
+
+                    <Border Grid.Row="1" Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,16,0,0">
+                        <TextBlock x:Name="ToolsStorageSummary" Text="Local storage: 0 videos · 0 audio · 0 screenshots (0 B total)" FontSize="13" Foreground="{DynamicResource TextSecondary}" />
+                    </Border>
+                </Grid>
+
+                <!-- ============ 7. SETTINGS VIEW ============ -->
+                <ScrollViewer x:Name="ViewSettings" Visibility="Collapsed">
+                    <StackPanel MaxWidth="680" HorizontalAlignment="Left">
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Video Quality" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
+
+                                <TextBlock Text="Resolution" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,6" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                    <Button x:Name="Res720Btn" Style="{StaticResource ChipBtn}" Content="720P" Click="SetRes_Click" Tag="720" />
+                                    <Button x:Name="Res1080Btn" Style="{StaticResource ChipBtn}" Content="1080P" Click="SetRes_Click" Tag="1080" />
+                                    <Button x:Name="Res1440Btn" Style="{StaticResource ChipBtn}" Content="1440P" Click="SetRes_Click" Tag="1440" />
+                                </StackPanel>
+
+                                <TextBlock Text="Frame Rate" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,6" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                    <Button x:Name="Fps15Btn" Style="{StaticResource ChipBtn}" Content="15 FPS" Click="SetFps_Click" Tag="15" />
+                                    <Button x:Name="Fps24Btn" Style="{StaticResource ChipBtn}" Content="24 FPS" Click="SetFps_Click" Tag="24" />
+                                    <Button x:Name="Fps30Btn" Style="{StaticResource ChipBtn}" Content="30 FPS" Click="SetFps_Click" Tag="30" />
+                                </StackPanel>
+
+                                <TextBlock Text="Encoding Quality" FontSize="12" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,6" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="QualMedBtn" Style="{StaticResource ChipBtn}" Content="Standard" Click="SetQual_Click" Tag="med" />
+                                    <Button x:Name="QualHighBtn" Style="{StaticResource ChipBtn}" Content="High" Click="SetQual_Click" Tag="high" />
+                                    <Button x:Name="QualUltraBtn" Style="{StaticResource ChipBtn}" Content="Ultra" Click="SetQual_Click" Tag="ultra" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Audio &amp; Capture Behavior" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Button x:Name="SetMicBtn" Style="{StaticResource ChipBtn}" Content="Microphone: ON" Click="ToggleMic_Click" />
+                                    <Button x:Name="SetSysBtn" Style="{StaticResource ChipBtn}" Content="System Audio: ON" Click="ToggleSys_Click" />
+                                    <Button x:Name="SetCursorBtn" Style="{StaticResource ChipBtn}" Content="Cursor: ON" Click="ToggleCursor_Click" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="SetAutoFloatBtn" Style="{StaticResource ChipBtn}" Content="Show Floating Button: ON" Click="ToggleAutoFloat_Click" />
+                                    <Button x:Name="SetAutoMinBtn" Style="{StaticResource ChipBtn}" Content="Minimize on Record: ON" Click="ToggleAutoMin_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="14" Padding="20">
+                            <StackPanel>
+                                <TextBlock Text="Appearance" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                                <Button x:Name="SetThemeBtn" Style="{StaticResource SecondaryBtn}" HorizontalAlignment="Left" Content="Theme: Dark" Click="ThemeToggleBtn_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ============ 8. ABOUT VIEW ============ -->
+                <Grid x:Name="ViewAbout" Visibility="Collapsed">
+                    <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="16" Padding="28" MaxWidth="620" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                                <Image Source="pack://application:,,,/SRMaster.ico" Width="52" Height="52" Margin="0,0,14,0" RenderOptions.BitmapScalingMode="HighQuality" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="SR Master Studio" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" />
+                                    <TextBlock Text="Version 1.0.0 · Developed by Mosaddaq" FontSize="12.5" Foreground="{DynamicResource TextSecondary}" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <TextBlock Text="Native Windows desktop screen recorder with universal floating controls and live vector marking." FontSize="13.5" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                            <Border Background="{DynamicResource CardAltBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="10" Padding="14">
+                                <StackPanel>
+                                    <TextBlock Text="• Real AVI (MJPG) screen recording with mouse cursor" FontSize="12.5" Foreground="{DynamicResource TextPrimary}" Margin="0,2" />
+                                    <TextBlock Text="• Real NAudio WASAPI loopback + microphone WAV recording" FontSize="12.5" Foreground="{DynamicResource TextPrimary}" Margin="0,2" />
+                                    <TextBlock Text="• Floating middle-right 🔴 button excluded via WDA_EXCLUDEFROMCAPTURE" FontSize="12.5" Foreground="{DynamicResource TextPrimary}" Margin="0,2" />
+                                    <TextBlock Text="• Live Pen, Highlight, Arrow, Shapes &amp; Eraser recorded into video" FontSize="12.5" Foreground="{DynamicResource TextPrimary}" Margin="0,2" />
+                                    <TextBlock Text="• Instant clean PNG screenshots directly to Pictures\SRMaster" FontSize="12.5" Foreground="{DynamicResource TextPrimary}" Margin="0,2" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+            </Grid>
+
+            <!-- BOTTOM STATUS BAR -->
+            <Border Grid.Row="2" Background="{DynamicResource WindowBg}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,1,0,0" Padding="24,0">
+                <DockPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="FooterStatusText" Text="Ready · 0 B saved locally" FontSize="11.5" FontFamily="Consolas" Foreground="{DynamicResource TextMuted}" DockPanel.Dock="Left" />
+                    <TextBlock x:Name="FooterProfileText" Text="1080P / 30 FPS · AVI (MJPG / WAV)" FontSize="11.5" FontFamily="Consolas" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Right" DockPanel.Dock="Right" />
+                </DockPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

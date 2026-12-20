@@ -4,36 +4,54 @@
     android:height="48dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer gradient-like ring segments matching SR Master emblem -->
+    <!-- Obsidian rounded digital tile base -->
     <path
-        android:fillColor="#1A1E29"
-        android:pathData="M54,8 A46,46 0 1,1 53.99,8 Z" />
+        android:fillColor="#0B0E17"
+        android:pathData="M24,4 L84,4 A20,20 0 0,1 104,24 L104,84 A20,20 0 0,1 84,104 L24,104 A20,20 0 0,1 4,84 L4,24 A20,20 0 0,1 24,4 Z" />
+    <!-- Chamfered neon viewfinder frame -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,14 A40,40 0 1,1 14,54"
-        android:strokeWidth="5"
+        android:pathData="M29,15 L79,15 L93,29 L93,79 L79,93 L29,93 L15,79 L15,29 Z"
+        android:strokeWidth="4"
+        android:strokeColor="#6C63FF"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M79,15 L93,29 L93,79 L79,93 L54,93"
+        android:strokeWidth="4"
+        android:strokeColor="#00E5C4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Digital corner reticle ticks -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M23,35 L23,28 L28,23 L36,23 M72,23 L80,23 L85,28 L85,35 M85,73 L85,80 L80,85 L72,85 M36,85 L28,85 L23,80 L23,73"
+        android:strokeWidth="2.4"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Hexagonal digital aperture -->
+    <path
+        android:fillColor="#131926"
+        android:pathData="M54,28 L76,41 L76,67 L54,80 L32,67 L32,41 Z"
+        android:strokeWidth="3"
+        android:strokeColor="#22D3EE"
+        android:strokeLineJoin="round" />
+    <!-- Shutter blades -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28 L64,46.5 M76,41 L61.5,56 M76,67 L54,62.5 M54,80 L44,61.5 M32,67 L46.5,52 M32,41 L54,45.5"
+        android:strokeWidth="2.1"
         android:strokeColor="#6C63FF"
         android:strokeLineCap="round" />
+    <!-- Glowing red REC core -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M14,54 A40,40 0 0,1 54,14"
-        android:strokeWidth="5"
-        android:strokeColor="#00C9A7"
-        android:strokeLineCap="round" />
-    <!-- Camera lens rounded frame -->
+        android:fillColor="#44FF3B4E"
+        android:pathData="M54,39 A15,15 0 1,1 53.99,39 Z" />
     <path
-        android:fillColor="#222833"
-        android:pathData="M34,30 L74,30 A8,8 0 0,1 82,38 L82,70 A8,8 0 0,1 74,78 L34,78 A8,8 0 0,1 26,70 L26,38 A8,8 0 0,1 34,30 Z"
-        android:strokeWidth="3.5"
-        android:strokeColor="#A3AAB5" />
-    <!-- Aperture blades -->
+        android:fillColor="#FF3B4E"
+        android:pathData="M54,42.5 A11.5,11.5 0 1,1 53.99,42.5 Z" />
     <path
-        android:fillColor="#00000000"
-        android:pathData="M54,34 L69,48 M74,54 L60,69 M54,74 L39,60 M34,54 L48,39"
-        android:strokeWidth="2.5"
-        android:strokeColor="#6C63FF" />
-    <!-- Center red recording dot -->
-    <path
-        android:fillColor="#FF4545"
-        android:pathData="M54,43 A11,11 0 1,1 53.99,43 Z" />
+        android:fillColor="#AAFFFFFF"
+        android:pathData="M50,47 A3.2,3.2 0 1,1 49.99,47 Z" />
 </vector>

@@ -12,9 +12,11 @@
     <Company>Mosaddaq</Company>
     <Product>SR Master</Product>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>SRMaster.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
+    <Resource Include="SRMaster.ico" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />

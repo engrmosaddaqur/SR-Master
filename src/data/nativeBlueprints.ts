@@ -47,6 +47,9 @@ import windowsAppCs from '../../windows/SRMaster/App.xaml.cs?raw';
 import windowsMainXaml from '../../windows/SRMaster/MainWindow.xaml?raw';
 import windowsMainCs from '../../windows/SRMaster/MainWindow.xaml.cs?raw';
 import windowsEngineCs from '../../windows/SRMaster/Capture/GraphicsCaptureEngine.cs?raw';
+import windowsNativeMethodsCs from '../../windows/SRMaster/Overlay/NativeMethods.cs?raw';
+import windowsAnnotationOverlayCs from '../../windows/SRMaster/Overlay/AnnotationOverlayWindow.cs?raw';
+import windowsFloatingControlCs from '../../windows/SRMaster/Overlay/FloatingControlWindow.cs?raw';
 import windowsInstallerIss from '../../windows/installer.iss?raw';
 
 import sharedSchema from '../../shared/Models/recording-schema.json?raw';
@@ -274,22 +277,43 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
     path: 'windows/SRMaster/MainWindow.xaml',
     platform: 'windows',
     language: 'xml',
-    description: 'Dark-themed Windows desktop window with recording timer and transport controls.',
+    description: 'SR Master Studio desktop UI matching web studio with Dark/Light themes, custom rounded buttons, and 8-section navigation.',
     content: windowsMainXaml,
   },
   {
     path: 'windows/SRMaster/MainWindow.xaml.cs',
     platform: 'windows',
     language: 'csharp',
-    description: 'WPF code-behind wiring GraphicsCaptureEngine start/pause/resume/stop and live timer.',
+    description: 'WPF code-behind wiring GraphicsCaptureEngine, PNG screenshots, WAV audio mode, media library, settings persistence, and floating controls.',
     content: windowsMainCs,
   },
   {
     path: 'windows/SRMaster/Capture/GraphicsCaptureEngine.cs',
     platform: 'windows',
     language: 'csharp',
-    description: 'Windows WASAPI loopback + microphone capture engine with clean cancellation handling.',
+    description: 'Windows AVI/MJPG screen capture, cursor rendering, PNG screenshot, and NAudio WASAPI loopback + microphone WAV engine.',
     content: windowsEngineCs,
+  },
+  {
+    path: 'windows/SRMaster/Overlay/NativeMethods.cs',
+    platform: 'windows',
+    language: 'csharp',
+    description: 'Win32 P/Invoke helpers for WDA_EXCLUDEFROMCAPTURE exclusion, click-through overlay, tool window flags, and cursor capture.',
+    content: windowsNativeMethodsCs,
+  },
+  {
+    path: 'windows/SRMaster/Overlay/AnnotationOverlayWindow.cs',
+    platform: 'windows',
+    language: 'csharp',
+    description: 'Full-screen transparent live marking canvas (Pen, Highlight, Arrow, Box, Circle, Triangle, Eraser) captured in video.',
+    content: windowsAnnotationOverlayCs,
+  },
+  {
+    path: 'windows/SRMaster/Overlay/FloatingControlWindow.cs',
+    platform: 'windows',
+    language: 'csharp',
+    description: 'Draggable middle-right floating button, action menu, and marking toolbar excluded from capture via WDA_EXCLUDEFROMCAPTURE.',
+    content: windowsFloatingControlCs,
   },
   {
     path: 'windows/installer.iss',

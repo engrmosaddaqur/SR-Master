@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NAudio.Wave;
+using SRMaster.Overlay;
 using Screen = System.Windows.Forms.Screen;
 
 namespace SRMaster.Capture;
@@ -25,9 +28,9 @@ public sealed record RecordingOptions(
 );
 
 /// <summary>
-/// Captures real Windows desktop frames into a standards-compliant MJPEG/AVI file
-/// and records real system loopback + microphone audio to WAV via NAudio.
-/// Zero external DLLs or ffmpeg installation required.
+/// Captures real Windows desktop frames into a standards-compliant MJPEG/AVI file,
+/// captures clean PNG screenshots, and records real system loopback + microphone audio
+/// to WAV via NAudio. Zero external DLLs or ffmpeg installation required.
 /// </summary>
 public sealed class GraphicsCaptureEngine : IDisposable
 {
@@ -37,18 +40,44 @@ public sealed class GraphicsCaptureEngine : IDisposable
     private WaveFileWriter? _micWriter;
     private CancellationTokenSource? _cts;
     private Task? _captureTask;
-    private string? _currentVideoPath;
+    private string? _currentPrimaryPath;
     private string? _currentMicPath;
     private string? _currentSystemPath;
     private bool _isRecording;
     private bool _isPaused;
+    private bool _isAudioOnly;
     private readonly object _audioLock = new();
 
     public event Action<TimeSpan>? TimerTick;
     public event Action<string>? StatusChanged;
 
+    public static string DefaultOutputDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SRMaster");
+
+    public static string DefaultScreenshotDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SRMaster");
+
     public bool IsRecording => _isRecording;
     public bool IsPaused => _isPaused;
+    public bool IsAudioOnly => _isAudioOnly;
+    public string? LastSavedPath => _currentPrimaryPath;
+
+    public static string CaptureScreenshotPng(string? outputDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(outputDirectory) ? DefaultScreenshotDirectory : outputDirectory;
+        Directory.CreateDirectory(dir);
+        var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+        var timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff");
+        var path = Path.Combine(dir, $"SR_Master_Shot_{timestamp}.png");
+
+        using var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+        using (var gfx = Graphics.FromImage(bmp))
+        {
+            gfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+        }
+        bmp.Save(path, ImageFormat.Png);
+        return path;
+    }
 
     public Task StartAsync(RecordingOptions options)
     {
@@ -56,15 +85,63 @@ public sealed class GraphicsCaptureEngine : IDisposable
         Directory.CreateDirectory(options.OutputDirectory);
 
         var timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
-        _currentVideoPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}.avi");
+        _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}.avi");
         _currentMicPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}_mic.wav");
         _currentSystemPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}_system.wav");
 
         _cts = new CancellationTokenSource();
         _isRecording = true;
         _isPaused = false;
+        _isAudioOnly = false;
 
-        if (options.CaptureSystemAudio)
+        StartAudioPipelines(options);
+
+        StatusChanged?.Invoke("Recording");
+        var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, options.Width, options.Height);
+        var fps = Math.Clamp(options.FrameRate, 5, 30);
+        var quality = MapBitrateToJpegQuality(options.VideoBitrateBps);
+        var targetWidth = options.Width > 0 ? Math.Min(options.Width, bounds.Width) : bounds.Width;
+        var targetHeight = options.Height > 0 ? Math.Min(options.Height, bounds.Height) : bounds.Height;
+        // Preserve screen aspect ratio within target bounds
+        double scale = Math.Min((double)targetWidth / bounds.Width, (double)targetHeight / bounds.Height);
+        if (scale <= 0 || scale > 1.0) scale = 1.0;
+        int outW = Math.Max(2, ((int)Math.Round(bounds.Width * scale)) & ~1);
+        int outH = Math.Max(2, ((int)Math.Round(bounds.Height * scale)) & ~1);
+
+        var token = _cts.Token;
+        var videoPath = _currentPrimaryPath;
+        var showCursor = options.ShowCursor;
+
+        _captureTask = Task.Run(() => CaptureLoop(videoPath, bounds, outW, outH, fps, quality, showCursor, token), token);
+        return Task.CompletedTask;
+    }
+
+    public Task StartAudioOnlyAsync(RecordingOptions options)
+    {
+        if (_isRecording) return Task.CompletedTask;
+        Directory.CreateDirectory(options.OutputDirectory);
+
+        var timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        _currentMicPath = Path.Combine(options.OutputDirectory, $"SR_Master_Audio_{timestamp}_mic.wav");
+        _currentSystemPath = Path.Combine(options.OutputDirectory, $"SR_Master_Audio_{timestamp}_system.wav");
+        _currentPrimaryPath = options.CaptureMicrophone ? _currentMicPath : _currentSystemPath;
+
+        _cts = new CancellationTokenSource();
+        _isRecording = true;
+        _isPaused = false;
+        _isAudioOnly = true;
+
+        StartAudioPipelines(options);
+
+        StatusChanged?.Invoke("Recording Audio");
+        var token = _cts.Token;
+        _captureTask = Task.Run(() => AudioTimerLoop(token), token);
+        return Task.CompletedTask;
+    }
+
+    private void StartAudioPipelines(RecordingOptions options)
+    {
+        if (options.CaptureSystemAudio && !string.IsNullOrEmpty(_currentSystemPath))
         {
             try
             {
@@ -91,7 +168,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
             }
         }
 
-        if (options.CaptureMicrophone)
+        if (options.CaptureMicrophone && !string.IsNullOrEmpty(_currentMicPath))
         {
             try
             {
@@ -120,15 +197,6 @@ public sealed class GraphicsCaptureEngine : IDisposable
                 _micWriter = null;
             }
         }
-
-        StatusChanged?.Invoke("Recording");
-        var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, options.Width, options.Height);
-        var fps = Math.Clamp(options.FrameRate, 5, 30);
-        var token = _cts.Token;
-        var videoPath = _currentVideoPath;
-
-        _captureTask = Task.Run(() => CaptureLoop(videoPath, bounds, fps, token), token);
-        return Task.CompletedTask;
     }
 
     public void Pause()
@@ -142,7 +210,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
     {
         if (!_isRecording || !_isPaused) return;
         _isPaused = false;
-        StatusChanged?.Invoke("Recording");
+        StatusChanged?.Invoke(_isAudioOnly ? "Recording Audio" : "Recording");
     }
 
     public string? Stop()
@@ -154,8 +222,8 @@ public sealed class GraphicsCaptureEngine : IDisposable
 
         try { _captureTask?.Wait(TimeSpan.FromSeconds(5)); } catch { }
 
-        _systemAudioCapture?.StopRecording();
-        _micCapture?.StopRecording();
+        try { _systemAudioCapture?.StopRecording(); } catch { }
+        try { _micCapture?.StopRecording(); } catch { }
 
         lock (_audioLock)
         {
@@ -170,17 +238,75 @@ public sealed class GraphicsCaptureEngine : IDisposable
         _micCapture?.Dispose();
         _micCapture = null;
 
-        StatusChanged?.Invoke("Saved");
-        return _currentVideoPath;
+        // Clean up empty audio files if hardware produced zero bytes
+        RemoveIfEmpty(_currentMicPath);
+        RemoveIfEmpty(_currentSystemPath);
+
+        if (_isAudioOnly && _currentPrimaryPath != null && !File.Exists(_currentPrimaryPath))
+        {
+            if (_currentSystemPath != null && File.Exists(_currentSystemPath))
+                _currentPrimaryPath = _currentSystemPath;
+            else if (_currentMicPath != null && File.Exists(_currentMicPath))
+                _currentPrimaryPath = _currentMicPath;
+            else
+                _currentPrimaryPath = null;
+        }
+
+        _isAudioOnly = false;
+        StatusChanged?.Invoke(_currentPrimaryPath != null ? "Saved" : "Ready");
+        return _currentPrimaryPath;
     }
 
-    private void CaptureLoop(string outputPath, Rectangle bounds, int fps, CancellationToken token)
+    private static void RemoveIfEmpty(string? path)
     {
-        int width = Math.Max(2, bounds.Width - (bounds.Width % 2));
-        int height = Math.Max(2, bounds.Height - (bounds.Height % 2));
+        try
+        {
+            if (!string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length <= 44)
+                File.Delete(path);
+        }
+        catch { }
+    }
+
+    private static long MapBitrateToJpegQuality(int bps)
+    {
+        if (bps >= 14_000_000) return 90L;
+        if (bps >= 8_000_000) return 78L;
+        return 64L;
+    }
+
+    private void AudioTimerLoop(CancellationToken token)
+    {
+        var elapsed = TimeSpan.Zero;
+        var step = TimeSpan.FromMilliseconds(250);
+        while (!token.IsCancellationRequested)
+        {
+            if (!_isPaused)
+            {
+                elapsed += step;
+                TimerTick?.Invoke(elapsed);
+            }
+            try { Task.Delay(step, token).Wait(token); } catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private void CaptureLoop(
+        string outputPath,
+        Rectangle bounds,
+        int outWidth,
+        int outHeight,
+        int fps,
+        long jpegQuality,
+        bool showCursor,
+        CancellationToken token)
+    {
+        int srcW = Math.Max(2, bounds.Width);
+        int srcH = Math.Max(2, bounds.Height);
+        bool needsScale = outWidth != srcW || outHeight != srcH;
+
         var jpegCodec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
-        var encParams = new EncoderParameters(1);
-        encParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 75L);
+        using var encParam = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, jpegQuality);
+        using var encParams = new EncoderParameters(1);
+        encParams.Param[0] = encParam;
 
         var frameDelay = TimeSpan.FromMilliseconds(1000.0 / fps);
         var indexEntries = new List<(uint Offset, uint Size)>();
@@ -190,13 +316,19 @@ public sealed class GraphicsCaptureEngine : IDisposable
         using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read);
         using var bw = new BinaryWriter(fs, Encoding.ASCII, leaveOpen: true);
 
-        // Write placeholder RIFF/AVI headers; patched with exact lengths on stop
-        WriteAviHeader(bw, width, height, fps, 0, 0, 0);
+        WriteAviHeader(bw, outWidth, outHeight, fps, 0, 0, 0);
         long moviListSizePos = fs.Position - 8;
         long moviDataStart = fs.Position - 4;
 
-        using var bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb);
-        using var gfx = Graphics.FromImage(bmp);
+        using var srcBmp = new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
+        using var srcGfx = Graphics.FromImage(srcBmp);
+        using var dstBmp = needsScale ? new Bitmap(outWidth, outHeight, PixelFormat.Format24bppRgb) : null;
+        using var dstGfx = dstBmp != null ? Graphics.FromImage(dstBmp) : null;
+        if (dstGfx != null)
+        {
+            dstGfx.InterpolationMode = InterpolationMode.Bilinear;
+            dstGfx.CompositingQuality = CompositingQuality.HighSpeed;
+        }
         using var ms = new MemoryStream();
 
         while (!token.IsCancellationRequested)
@@ -204,10 +336,28 @@ public sealed class GraphicsCaptureEngine : IDisposable
             var tickStart = DateTime.UtcNow;
             if (!_isPaused)
             {
-                gfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
+                srcGfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(srcW, srcH), CopyPixelOperation.SourceCopy);
+                if (showCursor)
+                {
+                    DrawMouseCursor(srcGfx, bounds.Left, bounds.Top);
+                }
+
+                Bitmap target = srcBmp;
+                if (dstBmp != null && dstGfx != null)
+                {
+                    dstGfx.DrawImage(srcBmp, 0, 0, outWidth, outHeight);
+                    target = dstBmp;
+                }
+
                 ms.SetLength(0);
-                bmp.Save(ms, jpegCodec, encParams);
+                target.Save(ms, jpegCodec, encParams);
                 var jpegBytes = ms.ToArray();
+
+                // Stay safely within 32-bit RIFF/AVI size limit (~1.95 GB)
+                if (fs.Position + jpegBytes.Length + (indexEntries.Count * 16L) > 1_950_000_000L)
+                {
+                    break;
+                }
 
                 uint offset = (uint)(fs.Position - moviDataStart);
                 bw.Write(Encoding.ASCII.GetBytes("00dc"));
@@ -246,9 +396,43 @@ public sealed class GraphicsCaptureEngine : IDisposable
 
         uint totalFileSize = (uint)(fs.Position - 8);
         fs.Seek(0, SeekOrigin.Begin);
-        WriteAviHeader(bw, width, height, fps, frameCount, totalFileSize, moviListSize);
+        WriteAviHeader(bw, outWidth, outHeight, fps, frameCount, totalFileSize, moviListSize);
         fs.Seek(moviListSizePos, SeekOrigin.Begin);
         bw.Write(moviListSize);
+    }
+
+    private static void DrawMouseCursor(Graphics gfx, int originX, int originY)
+    {
+        try
+        {
+            var info = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
+            if (!NativeMethods.GetCursorInfo(ref info) || (info.flags & NativeMethods.CURSOR_SHOWING) == 0)
+                return;
+
+            int x = info.ptScreenPos.X - originX;
+            int y = info.ptScreenPos.Y - originY;
+            if (NativeMethods.GetIconInfo(info.hCursor, out var iconInfo))
+            {
+                x -= iconInfo.xHotspot;
+                y -= iconInfo.yHotspot;
+                if (iconInfo.hbmMask != IntPtr.Zero) NativeMethods.DeleteObject(iconInfo.hbmMask);
+                if (iconInfo.hbmColor != IntPtr.Zero) NativeMethods.DeleteObject(iconInfo.hbmColor);
+            }
+
+            var hdc = gfx.GetHdc();
+            try
+            {
+                NativeMethods.DrawIconEx(hdc, x, y, info.hCursor, 0, 0, 0, IntPtr.Zero, NativeMethods.DI_NORMAL);
+            }
+            finally
+            {
+                gfx.ReleaseHdc(hdc);
+            }
+        }
+        catch
+        {
+            // Ignore cursor draw failures on headless/locked surfaces
+        }
     }
 
     private static void WriteAviHeader(
@@ -274,13 +458,13 @@ public sealed class GraphicsCaptureEngine : IDisposable
         bw.Write(Encoding.ASCII.GetBytes("avih"));
         bw.Write(56u);
         bw.Write(microSecPerFrame);
-        bw.Write(0u); // maxBytesPerSec
-        bw.Write(0u); // paddingGranularity
+        bw.Write(0u);
+        bw.Write(0u);
         bw.Write(0x10u); // AVIF_HASINDEX
         bw.Write(frameCount);
-        bw.Write(0u); // initialFrames
-        bw.Write(1u); // streams
-        bw.Write(0u); // suggestedBufferSize
+        bw.Write(0u);
+        bw.Write(1u);
+        bw.Write(0u);
         bw.Write((uint)width);
         bw.Write((uint)height);
         bw.Write(0u); bw.Write(0u); bw.Write(0u); bw.Write(0u);
@@ -295,27 +479,27 @@ public sealed class GraphicsCaptureEngine : IDisposable
         bw.Write(56u);
         bw.Write(Encoding.ASCII.GetBytes("vids"));
         bw.Write(Encoding.ASCII.GetBytes("MJPG"));
-        bw.Write(0u); // flags
-        bw.Write((ushort)0); // priority
-        bw.Write((ushort)0); // language
-        bw.Write(0u); // initialFrames
-        bw.Write(1u); // scale
-        bw.Write((uint)fps); // rate
-        bw.Write(0u); // start
-        bw.Write(frameCount); // length
-        bw.Write(0u); // suggestedBufferSize
-        bw.Write(0xFFFFFFFFu); // quality
-        bw.Write(0u); // sampleSize
+        bw.Write(0u);
+        bw.Write((ushort)0);
+        bw.Write((ushort)0);
+        bw.Write(0u);
+        bw.Write(1u);
+        bw.Write((uint)fps);
+        bw.Write(0u);
+        bw.Write(frameCount);
+        bw.Write(0u);
+        bw.Write(0xFFFFFFFFu);
+        bw.Write(0u);
         bw.Write((short)0); bw.Write((short)0); bw.Write((short)width); bw.Write((short)height);
 
         // strf chunk (40 bytes BITMAPINFOHEADER)
         bw.Write(Encoding.ASCII.GetBytes("strf"));
         bw.Write(40u);
-        bw.Write(40u); // biSize
+        bw.Write(40u);
         bw.Write(width);
         bw.Write(height);
-        bw.Write((ushort)1); // biPlanes
-        bw.Write((ushort)24); // biBitCount
+        bw.Write((ushort)1);
+        bw.Write((ushort)24);
         bw.Write(Encoding.ASCII.GetBytes("MJPG"));
         bw.Write((uint)(width * height * 3));
         bw.Write(0); bw.Write(0); bw.Write(0u); bw.Write(0u);

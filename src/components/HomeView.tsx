@@ -23,7 +23,7 @@ interface HomeViewProps {
   onOpenRecord: (record: MediaRecordMeta) => void;
 }
 
-const APP_ICON_SRC = '/src/assets/images/sr_master_app_icon_1797699405074.jpg';
+const APP_ICON_SRC = '/sr-master-icon.png';
 
 export function HomeView({
   settings,

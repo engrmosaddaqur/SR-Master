@@ -116,10 +116,10 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
       }
 
       try {
-        const res = await fetch('/src/assets/images/sr_master_app_icon_1797699405074.jpg');
+        const res = await fetch('/sr-master-icon.png');
         if (res.ok) {
           const iconBlob = await res.blob();
-          zip.file('assets/icons/sr-master-icon.jpg', iconBlob);
+          zip.file('assets/icons/sr-master-icon.png', iconBlob);
         }
       } catch {
         // Proceed without icon if unavailable
