@@ -16,8 +16,28 @@ import androidIconBg from '../../android/app/src/main/res/drawable/ic_launcher_b
 import androidIconFg from '../../android/app/src/main/res/drawable/ic_launcher_foreground.xml?raw';
 import androidIconAny from '../../android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml?raw';
 import androidIconRound from '../../android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml?raw';
+import androidSrLogo from '../../android/app/src/main/res/drawable/ic_sr_logo.xml?raw';
+import androidNavHome from '../../android/app/src/main/res/drawable/ic_nav_home.xml?raw';
+import androidNavRecord from '../../android/app/src/main/res/drawable/ic_nav_record.xml?raw';
+import androidNavVideos from '../../android/app/src/main/res/drawable/ic_nav_videos.xml?raw';
+import androidNavTools from '../../android/app/src/main/res/drawable/ic_nav_tools.xml?raw';
+import androidNavSettings from '../../android/app/src/main/res/drawable/ic_nav_settings.xml?raw';
+import androidIcVideocam from '../../android/app/src/main/res/drawable/ic_videocam.xml?raw';
+import androidIcCamera from '../../android/app/src/main/res/drawable/ic_camera.xml?raw';
+import androidIcSun from '../../android/app/src/main/res/drawable/ic_sun.xml?raw';
+import androidIcMoon from '../../android/app/src/main/res/drawable/ic_moon.xml?raw';
+import androidIcStorage from '../../android/app/src/main/res/drawable/ic_storage.xml?raw';
+import androidIcMic from '../../android/app/src/main/res/drawable/ic_mic.xml?raw';
+import androidIcPause from '../../android/app/src/main/res/drawable/ic_pause.xml?raw';
+import androidIcPlay from '../../android/app/src/main/res/drawable/ic_play.xml?raw';
+import androidIcStop from '../../android/app/src/main/res/drawable/ic_stop.xml?raw';
+import androidIcShare from '../../android/app/src/main/res/drawable/ic_share.xml?raw';
+import androidIcDelete from '../../android/app/src/main/res/drawable/ic_delete.xml?raw';
+import androidIcDraw from '../../android/app/src/main/res/drawable/ic_draw.xml?raw';
 import androidMainActivity from '../../android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt?raw';
 import androidRecordService from '../../android/app/src/main/java/com/mosaddaq/srmaster/capture/ScreenRecordService.kt?raw';
+import androidAnnotationOverlay from '../../android/app/src/main/java/com/mosaddaq/srmaster/overlay/AnnotationOverlayView.kt?raw';
+import androidFloatingOverlay from '../../android/app/src/main/java/com/mosaddaq/srmaster/overlay/FloatingOverlayService.kt?raw';
 import androidUnitTest from '../../android/app/src/test/java/com/mosaddaq/srmaster/SRMasterDefaultsTest.kt?raw';
 
 import windowsSln from '../../windows/SRMaster.sln?raw';
@@ -169,19 +189,51 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
     description: 'Android round adaptive launcher icon definition.',
     content: androidIconRound,
   },
+  { path: 'android/app/src/main/res/drawable/ic_sr_logo.xml', platform: 'android', language: 'xml', description: 'SR Master Studio circular emblem.', content: androidSrLogo },
+  { path: 'android/app/src/main/res/drawable/ic_nav_home.xml', platform: 'android', language: 'xml', description: 'Bottom navigation Home icon.', content: androidNavHome },
+  { path: 'android/app/src/main/res/drawable/ic_nav_record.xml', platform: 'android', language: 'xml', description: 'Bottom navigation Record icon.', content: androidNavRecord },
+  { path: 'android/app/src/main/res/drawable/ic_nav_videos.xml', platform: 'android', language: 'xml', description: 'Bottom navigation Videos icon.', content: androidNavVideos },
+  { path: 'android/app/src/main/res/drawable/ic_nav_tools.xml', platform: 'android', language: 'xml', description: 'Bottom navigation Tools icon.', content: androidNavTools },
+  { path: 'android/app/src/main/res/drawable/ic_nav_settings.xml', platform: 'android', language: 'xml', description: 'Bottom navigation Settings icon.', content: androidNavSettings },
+  { path: 'android/app/src/main/res/drawable/ic_videocam.xml', platform: 'android', language: 'xml', description: 'Quick Record icon.', content: androidIcVideocam },
+  { path: 'android/app/src/main/res/drawable/ic_camera.xml', platform: 'android', language: 'xml', description: 'Screenshot camera icon.', content: androidIcCamera },
+  { path: 'android/app/src/main/res/drawable/ic_sun.xml', platform: 'android', language: 'xml', description: 'Light theme toggle icon.', content: androidIcSun },
+  { path: 'android/app/src/main/res/drawable/ic_moon.xml', platform: 'android', language: 'xml', description: 'Dark theme toggle icon.', content: androidIcMoon },
+  { path: 'android/app/src/main/res/drawable/ic_storage.xml', platform: 'android', language: 'xml', description: 'Storage icon.', content: androidIcStorage },
+  { path: 'android/app/src/main/res/drawable/ic_mic.xml', platform: 'android', language: 'xml', description: 'Microphone icon.', content: androidIcMic },
+  { path: 'android/app/src/main/res/drawable/ic_pause.xml', platform: 'android', language: 'xml', description: 'Pause icon.', content: androidIcPause },
+  { path: 'android/app/src/main/res/drawable/ic_play.xml', platform: 'android', language: 'xml', description: 'Play icon.', content: androidIcPlay },
+  { path: 'android/app/src/main/res/drawable/ic_stop.xml', platform: 'android', language: 'xml', description: 'Stop icon.', content: androidIcStop },
+  { path: 'android/app/src/main/res/drawable/ic_share.xml', platform: 'android', language: 'xml', description: 'Share icon.', content: androidIcShare },
+  { path: 'android/app/src/main/res/drawable/ic_delete.xml', platform: 'android', language: 'xml', description: 'Delete icon.', content: androidIcDelete },
+  { path: 'android/app/src/main/res/drawable/ic_draw.xml', platform: 'android', language: 'xml', description: 'Pen/drawing icon for floating marking tools.', content: androidIcDraw },
   {
     path: 'android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt',
     platform: 'android',
     language: 'kotlin',
-    description: 'Android launcher activity handling runtime permissions and MediaProjection screen capture consent.',
+    description: 'Android studio activity with 5-tab zero-scroll UI, MediaProjection consent, and floating overlay setup.',
     content: androidMainActivity,
   },
   {
     path: 'android/app/src/main/java/com/mosaddaq/srmaster/capture/ScreenRecordService.kt',
     platform: 'android',
     language: 'kotlin',
-    description: 'Foreground service running MediaProjection with Android 14+ ServiceCompat types and MediaStore saving.',
+    description: 'Foreground service running MediaProjection with live timer, screenshot capture, and floating control sync.',
     content: androidRecordService,
+  },
+  {
+    path: 'android/app/src/main/java/com/mosaddaq/srmaster/overlay/AnnotationOverlayView.kt',
+    platform: 'android',
+    language: 'kotlin',
+    description: 'Full-screen transparent marking Canvas supporting Pen, Highlight, Arrow, Box, Circle, Triangle, and Eraser.',
+    content: androidAnnotationOverlay,
+  },
+  {
+    path: 'android/app/src/main/java/com/mosaddaq/srmaster/overlay/FloatingOverlayService.kt',
+    platform: 'android',
+    language: 'kotlin',
+    description: 'Draggable middle-right floating record button with Pause/Resume/Stop/Tools/Hide menu and live marking toolbar.',
+    content: androidFloatingOverlay,
   },
   {
     path: 'android/app/src/test/java/com/mosaddaq/srmaster/SRMasterDefaultsTest.kt',

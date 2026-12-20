@@ -529,8 +529,10 @@ export default function App() {
 
   const hideShell = stealthMode && view === 'recorder';
 
+  const lockViewport = view === 'home' && !hideShell;
+
   return (
-    <div className="min-h-screen flex bg-[#F4F6F9] dark:bg-[#111318] text-slate-900 dark:text-[#F4F5F7] transition-colors">
+    <div className={`${lockViewport ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'} flex bg-[#F4F6F9] dark:bg-[#111318] text-slate-900 dark:text-[#F4F5F7] transition-colors`}>
       {/* Desktop Left Sidebar */}
       {!hideShell && (
       <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] z-20">
@@ -574,7 +576,7 @@ export default function App() {
       )}
 
       {/* Main Content Shell */}
-      <div className={`flex-1 flex flex-col min-w-0 ${hideShell ? '' : 'lg:pl-60'}`}>
+      <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${hideShell ? '' : 'lg:pl-60'}`}>
         {/* Top Header */}
         {!hideShell && (
         <header className="sticky top-0 z-10 h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#191D24]/90 backdrop-blur-md flex items-center justify-between gap-4">
@@ -617,7 +619,7 @@ export default function App() {
         )}
 
         {/* Active View Workspace */}
-        <main className={`flex-1 w-full mx-auto ${hideShell ? 'p-3 max-w-none flex flex-col justify-center' : 'px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-12 max-w-[1400px]'}`}>
+        <main className={`flex-1 w-full mx-auto min-h-0 ${hideShell ? 'p-3 max-w-none flex flex-col justify-center' : lockViewport ? 'overflow-hidden px-3 sm:px-6 lg:px-8 py-3 pb-[4.75rem] lg:py-5 lg:pb-5 max-w-[1400px] flex flex-col' : 'px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-12 max-w-[1400px]'}`}>
           {view === 'home' && (
             <HomeView
               settings={settings}

@@ -9,18 +9,32 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.mosaddaq.srmaster.overlay.FloatingOverlayService
+
+object RecordingState {
+    @Volatile var isRecording: Boolean = false
+    @Volatile var isPaused: Boolean = false
+    @Volatile var elapsedSeconds: Long = 0L
+    @Volatile var statusMessage: String = "Ready"
+    @Volatile var lastSavedName: String? = null
+}
 
 class ScreenRecordService : Service() {
 
@@ -28,8 +42,25 @@ class ScreenRecordService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaRecorder: MediaRecorder? = null
     private var outputPfd: ParcelFileDescriptor? = null
+    private var imageReader: ImageReader? = null
     private var isRecording = false
     private var isPaused = false
+    private var currentFileName: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var elapsedSeconds = 0L
+
+    private val timerRunnable = object : Runnable {
+        override fun run() {
+            if (isRecording && !isPaused) {
+                elapsedSeconds++
+                RecordingState.elapsedSeconds = elapsedSeconds
+                broadcastState()
+            }
+            if (isRecording) {
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     companion object {
         const val CHANNEL_ID = "sr_master_recording_channel"
@@ -38,6 +69,8 @@ class ScreenRecordService : Service() {
         const val ACTION_PAUSE = "com.mosaddaq.srmaster.ACTION_PAUSE"
         const val ACTION_RESUME = "com.mosaddaq.srmaster.ACTION_RESUME"
         const val ACTION_STOP = "com.mosaddaq.srmaster.ACTION_STOP"
+        const val ACTION_SCREENSHOT = "com.mosaddaq.srmaster.ACTION_SCREENSHOT"
+        const val ACTION_STATE_CHANGED = "com.mosaddaq.srmaster.ACTION_STATE_CHANGED"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_WIDTH = "width"
@@ -55,6 +88,7 @@ class ScreenRecordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startCapture(intent)
+            ACTION_SCREENSHOT -> captureScreenshot(intent)
             ACTION_PAUSE -> pauseCapture()
             ACTION_RESUME -> resumeCapture()
             ACTION_STOP -> stopCaptureAndSelf()
@@ -62,7 +96,17 @@ class ScreenRecordService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun extractResultData(intent: Intent): Intent? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+    }
+
     private fun startCapture(intent: Intent) {
+        if (isRecording) return
         val recordMic = intent.getBooleanExtra(EXTRA_MIC, true)
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && recordMic) {
@@ -82,85 +126,220 @@ class ScreenRecordService : Service() {
         )
 
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
-        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        }
+        val resultData = extractResultData(intent)
         if (resultData == null) {
+            RecordingState.statusMessage = "Missing capture consent"
+            broadcastState()
             stopSelf()
             return
         }
 
-        val width = intent.getIntExtra(EXTRA_WIDTH, 1080)
-        val height = intent.getIntExtra(EXTRA_HEIGHT, 1920)
+        val width = ensureEven(intent.getIntExtra(EXTRA_WIDTH, 1080))
+        val height = ensureEven(intent.getIntExtra(EXTRA_HEIGHT, 1920))
         val fps = intent.getIntExtra(EXTRA_FPS, 30)
         val bitrate = intent.getIntExtra(EXTRA_BITRATE, 8_000_000)
 
-        val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection = projectionMgr.getMediaProjection(resultCode, resultData)?.apply {
-            registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() = stopCaptureAndSelf()
-            }, null)
-        }
-
-        val fileName = "SR_Master_${System.currentTimeMillis()}.mp4"
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SRMaster")
+        try {
+            val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            mediaProjection = projectionMgr.getMediaProjection(resultCode, resultData)?.apply {
+                registerCallback(object : MediaProjection.Callback() {
+                    override fun onStop() = stopCaptureAndSelf()
+                }, mainHandler)
             }
-        }
-        val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return stopCaptureAndSelf()
-        outputPfd = contentResolver.openFileDescriptor(uri, "w") ?: return stopCaptureAndSelf()
 
-        mediaRecorder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(this)
+            val fileName = "SR_Master_${System.currentTimeMillis()}.mp4"
+            currentFileName = fileName
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SRMaster")
+                }
+            }
+            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return stopCaptureAndSelf()
+            outputPfd = contentResolver.openFileDescriptor(uri, "w") ?: return stopCaptureAndSelf()
+
+            mediaRecorder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(this)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }).apply {
+                if (recordMic) setAudioSource(MediaRecorder.AudioSource.MIC)
+                setVideoSource(MediaRecorder.VideoSource.SURFACE)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                if (recordMic) {
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioEncodingBitRate(192_000)
+                    setAudioSamplingRate(48_000)
+                }
+                setVideoSize(width, height)
+                setVideoFrameRate(fps)
+                setVideoEncodingBitRate(bitrate)
+                setOutputFile(outputPfd!!.fileDescriptor)
+                prepare()
+            }
+
+            virtualDisplay = mediaProjection?.createVirtualDisplay(
+                "SRMasterDisplay",
+                width,
+                height,
+                resources.displayMetrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                mediaRecorder!!.surface,
+                null,
+                mainHandler
+            )
+
+            mediaRecorder?.start()
+            isRecording = true
+            isPaused = false
+            elapsedSeconds = 0L
+            RecordingState.isRecording = true
+            RecordingState.isPaused = false
+            RecordingState.elapsedSeconds = 0L
+            RecordingState.statusMessage = "Recording"
+            mainHandler.removeCallbacks(timerRunnable)
+            mainHandler.postDelayed(timerRunnable, 1000L)
+            FloatingOverlayService.startForRecording(this)
+            updateNotification("Recording screen")
+            broadcastState()
+        } catch (ex: Exception) {
+            RecordingState.statusMessage = "Capture error: ${ex.message ?: "failed"}"
+            stopCaptureAndSelf()
+        }
+    }
+
+    private fun captureScreenshot(intent: Intent) {
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
-        }).apply {
-            if (recordMic) setAudioSource(MediaRecorder.AudioSource.MIC)
-            setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            if (recordMic) {
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(192_000)
-                setAudioSamplingRate(48_000)
-            }
-            setVideoSize(width, height)
-            setVideoFrameRate(fps)
-            setVideoEncodingBitRate(bitrate)
-            setOutputFile(outputPfd!!.fileDescriptor)
-            prepare()
+            0
+        }
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification("Capturing screenshot..."),
+            serviceType
+        )
+        // Temporarily hide floating button so screenshot stays clean
+        FloatingOverlayService.stopOverlay(this)
+
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
+        val resultData = extractResultData(intent)
+        if (resultData == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
         }
 
-        virtualDisplay = mediaProjection?.createVirtualDisplay(
-            "SRMasterDisplay",
-            width,
-            height,
-            resources.displayMetrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            mediaRecorder!!.surface,
-            null,
-            null
-        )
+        val dm = resources.displayMetrics
+        val width = dm.widthPixels.coerceAtLeast(1)
+        val height = dm.heightPixels.coerceAtLeast(1)
+        val dpi = dm.densityDpi
 
-        mediaRecorder?.start()
-        isRecording = true
-        isPaused = false
-        updateNotification("Recording screen")
+        try {
+            val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = projectionMgr.getMediaProjection(resultCode, resultData)
+                ?: throw IllegalStateException("MediaProjection unavailable")
+            mediaProjection = projection
+            projection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() = cleanupScreenshotAndStop()
+            }, mainHandler)
+
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            imageReader = reader
+            virtualDisplay = projection.createVirtualDisplay(
+                "SRMasterShot",
+                width,
+                height,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                mainHandler
+            )
+
+            mainHandler.postDelayed({
+                saveScreenshotFrame(reader, width, height)
+            }, 350L)
+        } catch (ex: Exception) {
+            RecordingState.statusMessage = "Screenshot failed"
+            broadcastState()
+            cleanupScreenshotAndStop()
+        }
+    }
+
+    private fun saveScreenshotFrame(reader: ImageReader, width: Int, height: Int) {
+        try {
+            val image = reader.acquireLatestImage()
+            if (image == null) {
+                RecordingState.statusMessage = "Screenshot timed out"
+                broadcastState()
+                cleanupScreenshotAndStop()
+                return
+            }
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * width
+            val rawBmp = Bitmap.createBitmap(
+                width + rowPadding / pixelStride,
+                height,
+                Bitmap.Config.ARGB_8888
+            )
+            rawBmp.copyPixelsFromBuffer(buffer)
+            image.close()
+            val cropped = Bitmap.createBitmap(rawBmp, 0, 0, width, height)
+            if (cropped !== rawBmp) rawBmp.recycle()
+
+            val fileName = "SR_Shot_${System.currentTimeMillis()}.png"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SRMaster")
+                }
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    cropped.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                RecordingState.lastSavedName = fileName
+                RecordingState.statusMessage = "Saved $fileName"
+            }
+            cropped.recycle()
+        } catch (ex: Exception) {
+            RecordingState.statusMessage = "Save screenshot failed"
+        } finally {
+            broadcastState()
+            cleanupScreenshotAndStop()
+        }
+    }
+
+    private fun cleanupScreenshotAndStop() {
+        imageReader?.close()
+        imageReader = null
+        virtualDisplay?.release()
+        virtualDisplay = null
+        mediaProjection?.stop()
+        mediaProjection = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun pauseCapture() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isRecording && !isPaused) {
             mediaRecorder?.pause()
             isPaused = true
+            RecordingState.isPaused = true
+            RecordingState.statusMessage = "Paused"
             updateNotification("Recording paused")
+            broadcastState()
         }
     }
 
@@ -168,11 +347,16 @@ class ScreenRecordService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isRecording && isPaused) {
             mediaRecorder?.resume()
             isPaused = false
+            RecordingState.isPaused = false
+            RecordingState.statusMessage = "Recording"
             updateNotification("Recording screen")
+            broadcastState()
         }
     }
 
     private fun stopCaptureAndSelf() {
+        mainHandler.removeCallbacks(timerRunnable)
+        val wasRecording = isRecording
         try {
             if (isRecording) mediaRecorder?.stop()
         } catch (_: RuntimeException) {
@@ -180,19 +364,39 @@ class ScreenRecordService : Service() {
         } finally {
             isRecording = false
             isPaused = false
+            RecordingState.isRecording = false
+            RecordingState.isPaused = false
+            RecordingState.elapsedSeconds = 0L
+            if (wasRecording && currentFileName != null) {
+                RecordingState.lastSavedName = currentFileName
+                RecordingState.statusMessage = "Saved to Movies/SRMaster"
+            }
             mediaRecorder?.reset()
             mediaRecorder?.release()
             mediaRecorder = null
+            imageReader?.close()
+            imageReader = null
             virtualDisplay?.release()
             virtualDisplay = null
             mediaProjection?.stop()
             mediaProjection = null
             outputPfd?.close()
             outputPfd = null
+            FloatingOverlayService.stopOverlay(this)
+            broadcastState()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
+
+    private fun broadcastState() {
+        val update = Intent(ACTION_STATE_CHANGED).apply {
+            setPackage(packageName)
+        }
+        sendBroadcast(update)
+    }
+
+    private fun ensureEven(v: Int): Int = if (v % 2 == 0) v.coerceAtLeast(2) else (v - 1).coerceAtLeast(2)
 
     private fun buildNotification(statusText: String): Notification {
         val stopPending = PendingIntent.getService(
@@ -208,12 +412,21 @@ class ScreenRecordService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val showControlsPending = PendingIntent.getService(
+            this, 3,
+            Intent(this, FloatingOverlayService::class.java).apply {
+                action = FloatingOverlayService.ACTION_SHOW_BUBBLE
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("SR Master")
             .setContentText(statusText)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setOngoing(true)
             .addAction(0, toggleLabel, togglePending)
+            .addAction(0, "Controls", showControlsPending)
             .addAction(0, "Stop", stopPending)
             .build()
     }
@@ -238,6 +451,7 @@ class ScreenRecordService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(timerRunnable)
         if (isRecording) stopCaptureAndSelf()
         super.onDestroy()
     }
