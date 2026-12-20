@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import JSZip from 'jszip';
 import {
   Camera,
-  Code2,
   FolderOpen,
   Home,
   Info,
@@ -69,7 +68,6 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof Home }[] = [
   { id: 'screenshot', label: 'Screenshot', icon: Camera },
   { id: 'library', label: 'Video Library', icon: FolderOpen },
   { id: 'tools', label: 'Video Tools', icon: Scissors },
-  { id: 'blueprints', label: 'Builds & CI', icon: Code2 },
   { id: 'settings', label: 'Settings', icon: Settings },
   { id: 'about', label: 'About', icon: Info },
 ];

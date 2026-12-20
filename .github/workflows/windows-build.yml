@@ -2,10 +2,10 @@ name: Windows EXE Build (SR Master)
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
     paths: ['windows/**', 'shared/**', '.github/workflows/windows-build.yml']
   pull_request:
-    branches: [main]
+    branches: [main, master]
     paths: ['windows/**', 'shared/**']
   workflow_dispatch:
     inputs:
@@ -14,6 +14,9 @@ on:
         required: false
         default: '1.0.0'
         type: string
+
+permissions:
+  contents: read
 
 jobs:
   build-windows:
@@ -34,6 +37,7 @@ jobs:
       - name: Publish self-contained x64 folder (for Installer)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $ver = "${{ inputs.version || '1.0.0' }}"
           dotnet publish windows/SRMaster/SRMaster.csproj `
             -c Release `
@@ -41,10 +45,12 @@ jobs:
             --self-contained true `
             -p:Version=$ver `
             -o publish/win-x64
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish (win-x64) failed" }
 
       - name: Publish standalone portable EXE
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $ver = "${{ inputs.version || '1.0.0' }}"
           New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
           dotnet publish windows/SRMaster/SRMaster.csproj `
@@ -55,6 +61,7 @@ jobs:
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish/portable
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish (portable) failed" }
           Copy-Item "publish/portable/SRMaster.exe" "dist-installer/SRMaster-Portable-$ver.exe" -Force
 
       - name: Install Inno Setup 6
@@ -63,14 +70,20 @@ jobs:
       - name: Build Windows Setup EXE Installer
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $ver = "${{ inputs.version || '1.0.0' }}"
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
           if (-not (Test-Path "dist-installer/SRMaster-Setup-$ver.exe")) { throw "Setup EXE missing!" }
           if (-not (Test-Path "dist-installer/SRMaster-Portable-$ver.exe")) { throw "Portable EXE missing!" }
           Get-FileHash dist-installer\*.exe -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))"
           } | Out-File -Encoding ascii dist-installer\SHA256SUMS-windows.txt
-          Get-ChildItem dist-installer
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Windows EXE Build Successful"
+          Get-ChildItem dist-installer\*.exe | ForEach-Object {
+            $mb = [math]::Round($_.Length / 1MB, 1)
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **$($_.Name)** ($mb MB)"
+          }
 
       - name: Upload Windows Installer EXE artifact
         uses: actions/upload-artifact@v4
