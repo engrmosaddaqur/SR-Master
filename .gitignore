@@ -6,3 +6,22 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android build artifacts & local secrets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks
+
+# Windows / .NET build artifacts
+windows/**/bin/
+windows/**/obj/
+publish/
+dist-android/
+dist-installer/
+release-assets/
+
+# Temporary uploaded media
+public/assets/aistudio/

@@ -3,9 +3,11 @@ name: Release Latest APK & EXE (SR Master)
 on:
   push:
     branches: [main, master]
-    paths: ['android/**', 'windows/**', 'shared/**', '.github/workflows/release.yml']
-    tags:
-      - 'v*'
+    paths:
+      - 'android/**'
+      - 'windows/**'
+      - 'shared/**'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       version:
@@ -18,9 +20,15 @@ on:
         required: false
         default: true
         type: boolean
+      cleanup_previous_assets:
+        description: 'Delete all previous GitHub Releases, old assets, and old artifacts'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -77,8 +85,6 @@ jobs:
           set -euo pipefail
           if [ -n "${INPUT_VERSION:-}" ]; then
             VERSION_NAME="$INPUT_VERSION"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION_NAME="${GITHUB_REF_NAME#v}"
           else
             VERSION_NAME="1.0.${RUN_NUM}"
           fi
@@ -104,17 +110,15 @@ jobs:
             find app/build/outputs -maxdepth 4 2>/dev/null || true
             exit 1
           fi
-          OUT_NAME="SR-Master-v${VERSION_NAME}-android.apk"
-          cp "$APK_SRC" "../dist-android/${OUT_NAME}"
           cp "$APK_SRC" "../dist-android/SR-Master-latest-android.apk"
-          (cd ../dist-android && sha256sum *.apk > SHA256SUMS-android.txt)
+          (cd ../dist-android && sha256sum SR-Master-latest-android.apk > SHA256SUMS-android.txt)
           ls -lh ../dist-android
       - uses: actions/upload-artifact@v4
         with:
           name: SR-Master-Android-APK
           path: dist-android/*
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
 
   windows-exe:
     runs-on: windows-latest
@@ -132,8 +136,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           if ($env:INPUT_VERSION) {
             $ver = $env:INPUT_VERSION
-          } elseif ("${{ github.ref }}" -like "refs/tags/v*") {
-            $ver = "${{ github.ref_name }}".TrimStart('v')
           } else {
             $ver = "1.0.$($env:RUN_NUM)"
           }
@@ -145,13 +147,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
           dotnet publish windows/SRMaster/SRMaster.csproj -c Release -r win-x64 --self-contained true -p:Version=$ver -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/portable
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish (portable) failed" }
-          Copy-Item "publish/portable/SRMaster.exe" "dist-installer/SRMaster-Portable-$ver.exe" -Force
           Copy-Item "publish/portable/SRMaster.exe" "dist-installer/SRMaster-Portable-latest.exe" -Force
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" windows\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
           if (-not (Test-Path "dist-installer/SRMaster-Setup-$ver.exe")) { throw "Setup EXE missing!" }
-          Copy-Item "dist-installer/SRMaster-Setup-$ver.exe" "dist-installer/SRMaster-Setup-latest.exe" -Force
+          Move-Item "dist-installer/SRMaster-Setup-$ver.exe" "dist-installer/SRMaster-Setup-latest.exe" -Force
           Get-FileHash dist-installer\*.exe -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash.ToLower())  $([System.IO.Path]::GetFileName($_.Path))"
           } | Out-File -Encoding ascii dist-installer\SHA256SUMS-windows.txt
@@ -161,7 +162,7 @@ jobs:
           name: SR-Master-Windows-EXE
           path: dist-installer/*
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
 
   publish-release:
     needs: [android-apk, windows-exe]
@@ -186,19 +187,41 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           RUN_NUM: ${{ github.run_number }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-            REL_NAME="SR Master ${TAG}"
-          elif [ -n "${INPUT_VERSION:-}" ]; then
-            TAG="v${INPUT_VERSION}"
-            REL_NAME="SR Master ${TAG}"
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            TAG="latest"
+            REL_NAME="SR Master v${INPUT_VERSION}"
           else
             TAG="latest"
             REL_NAME="SR Master Latest (v1.0.${RUN_NUM})"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "name=${REL_NAME}" >> "$GITHUB_OUTPUT"
-      - name: Publish GitHub Release with APK & EXE downloads
+      - name: Remove all previous GitHub Releases and old release assets
+        if: github.event_name == 'push' || inputs.cleanup_previous_assets != false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEEP_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "Cleaning previous GitHub releases and assets in $REPO..."
+          # Delete all older releases except the target tag
+          gh api --paginate "repos/${REPO}/releases" --jq '.[] | "\(.id) \(.tag_name)"' | while read -r REL_ID REL_TAG; do
+            [ -z "$REL_ID" ] && continue
+            if [ "$REL_TAG" != "$KEEP_TAG" ]; then
+              echo "Deleting old release $REL_TAG (id=$REL_ID)"
+              gh api -X DELETE "repos/${REPO}/releases/${REL_ID}" || true
+              gh api -X DELETE "repos/${REPO}/git/refs/tags/${REL_TAG}" || true
+            else
+              # Remove old assets attached to the kept release before re-uploading fresh ones
+              gh api --paginate "repos/${REPO}/releases/${REL_ID}/assets" --jq '.[].id' | while read -r ASSET_ID; do
+                [ -z "$ASSET_ID" ] && continue
+                echo "Deleting old asset id=$ASSET_ID from $REL_TAG"
+                gh api -X DELETE "repos/${REPO}/releases/assets/${ASSET_ID}" || true
+              done
+            fi
+          done
+      - name: Publish clean latest GitHub Release with APK & EXE downloads
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -211,6 +234,19 @@ jobs:
             release-assets/*.apk
             release-assets/*.exe
             release-assets/SHA256SUMS-*.txt
+      - name: Remove all previous workflow artifacts
+        if: github.event_name == 'push' || inputs.cleanup_previous_assets != false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${REPO}/actions/artifacts" --jq ".artifacts[] | select((.workflow_run.id | tostring) != \"${CURRENT_RUN_ID}\") | .id" | while read -r ART_ID; do
+            [ -z "$ART_ID" ] && continue
+            echo "Deleting old artifact id=$ART_ID"
+            gh api -X DELETE "repos/${REPO}/actions/artifacts/${ART_ID}" || true
+          done
       - name: Write direct download summary
         run: |
           {
