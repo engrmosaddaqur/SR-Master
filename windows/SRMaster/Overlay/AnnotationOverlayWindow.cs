@@ -36,11 +36,12 @@ public sealed class AnnotationOverlayWindow : Window
     private readonly List<FrameworkElement> _elements = new();
     private OverlayTool _tool = OverlayTool.Pointer;
     private Color _color = Color.FromRgb(0xFF, 0x3B, 0x4E);
-    private double _strokeThickness = 4;
+    private double _strokeThickness = 4.0;
     private bool _whiteboardActive;
     private int _stepCounter = 1;
     private bool _isDrawing;
     private Point _startPoint;
+    private Point _lastPoint;
     private Polyline? _activePolyline;
     private FrameworkElement? _activeShape;
     private TextBox? _activeTextBox;
@@ -51,6 +52,7 @@ public sealed class AnnotationOverlayWindow : Window
 
     public event Action<OverlayTool>? ToolChanged;
     public event Action<bool>? WhiteboardChanged;
+    public event Action<bool>? DrawingsChanged;
 
     public bool HasDrawings => _elements.Count > 0;
     public OverlayTool CurrentTool => _tool;
@@ -68,17 +70,16 @@ public sealed class AnnotationOverlayWindow : Window
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
         Focusable = true;
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = SystemParameters.VirtualScreenWidth;
-        Height = SystemParameters.VirtualScreenHeight;
         Cursor = Cursors.Arrow;
+        SnapsToDevicePixels = false;
+        UpdateVirtualBounds();
 
         _canvas = new Canvas
         {
             Background = Brushes.Transparent,
             IsHitTestVisible = true,
-            Focusable = true
+            Focusable = true,
+            SnapsToDevicePixels = false
         };
         Content = _canvas;
 
@@ -116,11 +117,21 @@ public sealed class AnnotationOverlayWindow : Window
         _canvas.MouseLeftButtonDown += OnCanvasMouseDown;
         _canvas.MouseMove += OnCanvasMouseMove;
         _canvas.MouseLeftButtonUp += OnCanvasMouseUp;
+        _canvas.MouseRightButtonDown += OnCanvasRightMouseDown;
+    }
+
+    public void UpdateVirtualBounds()
+    {
+        Left = SystemParameters.VirtualScreenLeft;
+        Top = SystemParameters.VirtualScreenTop;
+        Width = SystemParameters.VirtualScreenWidth;
+        Height = SystemParameters.VirtualScreenHeight;
     }
 
     public void SetTool(OverlayTool tool)
     {
         CommitActiveTextBox();
+        CancelActiveStroke();
         _tool = tool;
         ApplyToolInteractivity();
     }
@@ -132,7 +143,7 @@ public sealed class AnnotationOverlayWindow : Window
 
     public void SetThickness(double thickness)
     {
-        _strokeThickness = Math.Clamp(thickness, 2, 12);
+        _strokeThickness = Math.Clamp(thickness, 1.0, 20.0);
     }
 
     public void ToggleWhiteboard()
@@ -150,17 +161,17 @@ public sealed class AnnotationOverlayWindow : Window
         _canvas.Children.Remove(last);
         if (_stepCounter > 1 && last.Tag as string == "step")
             _stepCounter--;
+        DrawingsChanged?.Invoke(_elements.Count > 0);
     }
 
     public void ClearAll()
     {
         CommitActiveTextBox();
+        CancelActiveStroke();
         _elements.Clear();
         _canvas.Children.Clear();
-        _activePolyline = null;
-        _activeShape = null;
-        _isDrawing = false;
         _stepCounter = 1;
+        DrawingsChanged?.Invoke(false);
     }
 
     private void ApplyToolInteractivity()
@@ -292,6 +303,15 @@ public sealed class AnnotationOverlayWindow : Window
         return false;
     }
 
+    private void OnCanvasRightMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_isDrawing || _activeTextBox != null)
+        {
+            HandleEscapeKey();
+            e.Handled = true;
+        }
+    }
+
     private void OnCanvasMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_tool == OverlayTool.Pointer) return;
@@ -308,6 +328,7 @@ public sealed class AnnotationOverlayWindow : Window
         if (_tool == OverlayTool.Step)
         {
             AddStepBadge(pt, _stepCounter++);
+            DrawingsChanged?.Invoke(true);
             return;
         }
 
@@ -321,19 +342,20 @@ public sealed class AnnotationOverlayWindow : Window
 
         _isDrawing = true;
         _startPoint = pt;
+        _lastPoint = pt;
         _canvas.CaptureMouse();
 
         if (_tool == OverlayTool.Pen || _tool == OverlayTool.Highlight)
         {
             bool isHighlight = _tool == OverlayTool.Highlight;
             var strokeColor = isHighlight
-                ? Color.FromArgb(115, _color.R, _color.G, _color.B)
+                ? Color.FromArgb(105, _color.R, _color.G, _color.B)
                 : _color;
 
             var poly = new Polyline
             {
                 Stroke = new SolidColorBrush(strokeColor),
-                StrokeThickness = isHighlight ? _strokeThickness * 4.5 : _strokeThickness,
+                StrokeThickness = isHighlight ? Math.Max(12.0, _strokeThickness * 3.6) : _strokeThickness,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
@@ -365,12 +387,23 @@ public sealed class AnnotationOverlayWindow : Window
 
         if (_activePolyline != null)
         {
-            _activePolyline.Points.Add(pt);
+            // Skip duplicate sub-pixel points for smoother curves & better perf
+            double dx = pt.X - _lastPoint.X;
+            double dy = pt.Y - _lastPoint.Y;
+            if (dx * dx + dy * dy >= 2.25)
+            {
+                _activePolyline.Points.Add(pt);
+                _lastPoint = pt;
+            }
             return;
         }
 
+        bool constrain = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+        var adjusted = constrain ? ConstrainPoint(_startPoint, pt, _tool) : pt;
+        _lastPoint = adjusted;
+
         if (_activeShape != null) _canvas.Children.Remove(_activeShape);
-        _activeShape = BuildPreviewShape(_startPoint, pt);
+        _activeShape = BuildPreviewShape(_startPoint, adjusted);
         if (_activeShape != null) _canvas.Children.Add(_activeShape);
     }
 
@@ -378,32 +411,68 @@ public sealed class AnnotationOverlayWindow : Window
     {
         if (!_isDrawing) return;
         _isDrawing = false;
-        _canvas.ReleaseMouseCapture();
+        if (_canvas.IsMouseCaptured)
+            _canvas.ReleaseMouseCapture();
 
         if (_activeShape != null && _tool != OverlayTool.Eraser)
         {
-            _elements.Add(_activeShape);
+            bool isShape = _tool is OverlayTool.Rect or OverlayTool.Circle or OverlayTool.Line or OverlayTool.Arrow;
+            double dist = (_lastPoint - _startPoint).Length;
+            if (isShape && dist < 4.0)
+            {
+                // Ignore accidental single-click zero-size shapes
+                _canvas.Children.Remove(_activeShape);
+            }
+            else
+            {
+                _elements.Add(_activeShape);
+                DrawingsChanged?.Invoke(true);
+            }
         }
         _activePolyline = null;
         _activeShape = null;
     }
 
+    private static Point ConstrainPoint(Point start, Point end, OverlayTool tool)
+    {
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+
+        if (tool is OverlayTool.Rect or OverlayTool.Circle)
+        {
+            double side = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            return new Point(start.X + Math.Sign(dx == 0 ? 1 : dx) * side, start.Y + Math.Sign(dy == 0 ? 1 : dy) * side);
+        }
+
+        if (tool is OverlayTool.Line or OverlayTool.Arrow)
+        {
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1.0) return end;
+            double angle = Math.Atan2(dy, dx);
+            double snapped = Math.Round(angle / (Math.PI / 4.0)) * (Math.PI / 4.0);
+            return new Point(start.X + Math.Cos(snapped) * len, start.Y + Math.Sin(snapped) * len);
+        }
+
+        return end;
+    }
+
     private void SpawnTextBox(Point pt)
     {
+        double fontSize = Math.Max(14, _strokeThickness * 3.0 + 6);
         var tb = new TextBox
         {
-            MinWidth = 100,
-            FontSize = Math.Max(15, _strokeThickness * 3.8),
+            MinWidth = 110,
+            FontSize = fontSize,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(_color),
-            Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x16, 0x18, 0x1D)),
+            Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x16, 0x18, 0x1D)),
             BorderBrush = new SolidColorBrush(_color),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(6, 3, 6, 3),
+            Padding = new Thickness(6, 2, 6, 2),
             AcceptsReturn = false
         };
         Canvas.SetLeft(tb, pt.X);
-        Canvas.SetTop(tb, pt.Y - 14);
+        Canvas.SetTop(tb, pt.Y - fontSize * 0.65);
         tb.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -440,9 +509,11 @@ public sealed class AnnotationOverlayWindow : Window
 
         var label = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xAA, 0x11, 0x13, 0x18)),
+            Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x11, 0x13, 0x18)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(0.5),
             CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(6, 2, 6, 2),
+            Padding = new Thickness(7, 3, 7, 3),
             IsHitTestVisible = true,
             Child = new TextBlock
             {
@@ -456,11 +527,12 @@ public sealed class AnnotationOverlayWindow : Window
         Canvas.SetTop(label, top);
         _canvas.Children.Add(label);
         _elements.Add(label);
+        DrawingsChanged?.Invoke(true);
     }
 
     private void AddStepBadge(Point pt, int num)
     {
-        double size = 28;
+        double size = Math.Clamp(24 + _strokeThickness * 1.4, 26, 42);
         var grid = new Grid
         {
             Width = size,
@@ -477,7 +549,7 @@ public sealed class AnnotationOverlayWindow : Window
         grid.Children.Add(new TextBlock
         {
             Text = num.ToString(),
-            FontSize = 13,
+            FontSize = Math.Max(12, size * 0.46),
             FontWeight = FontWeights.Bold,
             Foreground = Brushes.White,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -547,27 +619,36 @@ public sealed class AnnotationOverlayWindow : Window
             case OverlayTool.Arrow:
             {
                 var group = new Canvas { IsHitTestVisible = true };
-                var line = new Line
-                {
-                    X1 = start.X,
-                    Y1 = start.Y,
-                    X2 = end.X,
-                    Y2 = end.Y,
-                    Stroke = brush,
-                    StrokeThickness = _strokeThickness,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round
-                };
-                group.Children.Add(line);
-
                 double dx = end.X - start.X;
                 double dy = end.Y - start.Y;
                 double len = Math.Sqrt(dx * dx + dy * dy);
-                if (len > 8)
+                double headLen = Math.Max(12, 10 + _strokeThickness * 2.1);
+
+                Point shaftEnd = end;
+                if (len > headLen * 0.7)
+                {
+                    double shrink = headLen * 0.65;
+                    shaftEnd = new Point(
+                        end.X - (dx / len) * shrink,
+                        end.Y - (dy / len) * shrink);
+                }
+
+                group.Children.Add(new Line
+                {
+                    X1 = start.X,
+                    Y1 = start.Y,
+                    X2 = shaftEnd.X,
+                    Y2 = shaftEnd.Y,
+                    Stroke = brush,
+                    StrokeThickness = _strokeThickness,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Flat
+                });
+
+                if (len > 6)
                 {
                     double angle = Math.Atan2(dy, dx);
-                    double headLen = 14 + _strokeThickness * 1.4;
-                    double headAngle = Math.PI / 6.0;
+                    double headAngle = Math.PI / 6.2;
                     var p1 = new Point(
                         end.X - headLen * Math.Cos(angle - headAngle),
                         end.Y - headLen * Math.Sin(angle - headAngle));
@@ -577,6 +658,7 @@ public sealed class AnnotationOverlayWindow : Window
                     group.Children.Add(new Polygon
                     {
                         Fill = brush,
+                        StrokeLineJoin = PenLineJoin.Round,
                         Points = new PointCollection { end, p1, p2 }
                     });
                 }
@@ -589,7 +671,8 @@ public sealed class AnnotationOverlayWindow : Window
 
     private void EraseAt(Point pt)
     {
-        var hit = new EllipseGeometry(pt, 18, 18);
+        double radius = Math.Max(16, _strokeThickness * 2.2);
+        var hit = new EllipseGeometry(pt, radius, radius);
         FrameworkElement? toRemove = null;
 
         VisualTreeHelper.HitTest(
@@ -615,6 +698,7 @@ public sealed class AnnotationOverlayWindow : Window
         {
             _elements.Remove(toRemove);
             _canvas.Children.Remove(toRemove);
+            DrawingsChanged?.Invoke(_elements.Count > 0);
         }
     }
 }

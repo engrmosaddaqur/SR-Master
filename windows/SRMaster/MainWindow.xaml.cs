@@ -23,6 +23,7 @@ public sealed class AppSettings
     public bool ShowCursor { get; set; } = true;
     public bool AutoMinimize { get; set; } = true;
     public bool AutoShowTools { get; set; } = true;
+    public bool AlwaysOnTop { get; set; } = false;
 }
 
 internal sealed record MediaEntry(string FullPath, string Name, string Category, long SizeBytes, DateTime Modified);
@@ -84,6 +85,12 @@ public partial class MainWindow : Window
         SyncAllUi();
         RefreshVideoList();
 
+        SourceInitialized += (_, _) =>
+        {
+            // Keep the floating studio window itself invisible to screen captures
+            NativeMethods.ExcludeFromCapture(this);
+        };
+
         // Show vertical right-edge drawing toolbar on startup just like reference image
         Loaded += (_, _) =>
         {
@@ -136,6 +143,13 @@ public partial class MainWindow : Window
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void PinBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AlwaysOnTop = !_settings.AlwaysOnTop;
+        SaveSettings();
+        SyncAllUi();
+    }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
@@ -223,15 +237,23 @@ public partial class MainWindow : Window
     {
         var activeBrush = (Brush)new BrushConverter().ConvertFromString("#F5F5F7")!;
         var mutedBrush = (Brush)new BrushConverter().ConvertFromString("#7A7A82")!;
+        var accentBorder = (Brush)new BrushConverter().ConvertFromString("#0EA5E9")!;
+        var idleBorder = (Brush)new BrushConverter().ConvertFromString("#3A3A3D")!;
+
+        Topmost = _settings.AlwaysOnTop;
+        PinIcon.Stroke = _settings.AlwaysOnTop ? accentBorder : (Brush)new BrushConverter().ConvertFromString("#A1A1AA")!;
+        PinBtn.ToolTip = _settings.AlwaysOnTop ? "Always on Top: ON" : "Always on Top: OFF";
 
         SysAudioIcon.Data = _settings.CaptureSystem ? SpeakerOnGeo : SpeakerOffGeo;
         SysAudioIcon.Stroke = _settings.CaptureSystem ? activeBrush : mutedBrush;
         SysAudioIcon.Fill = _settings.CaptureSystem ? activeBrush : Brushes.Transparent;
         SysAudioLabel.Foreground = _settings.CaptureSystem ? activeBrush : mutedBrush;
+        SysAudioCardBtn.BorderBrush = _settings.CaptureSystem ? accentBorder : idleBorder;
 
         MicIcon.Data = _settings.CaptureMic ? MicOnGeo : MicOffGeo;
         MicIcon.Stroke = _settings.CaptureMic ? activeBrush : mutedBrush;
         MicLabel.Foreground = _settings.CaptureMic ? activeBrush : mutedBrush;
+        MicCardBtn.BorderBrush = _settings.CaptureMic ? accentBorder : idleBorder;
 
         UpdateDrawCardVisual(_floating.IsToolsOpen);
 
@@ -343,6 +365,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PauseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_engine.IsRecording) return;
+        if (_engine.IsPaused) _engine.Resume();
+        else _engine.Pause();
+        UpdateRecordingUi();
+    }
+
     private void StopRecording()
     {
         if (!_engine.IsRecording) return;
@@ -356,9 +386,13 @@ public partial class MainWindow : Window
     private void UpdateRecordingUi()
     {
         bool rec = _engine.IsRecording;
+        bool paused = _engine.IsPaused;
         RecBtnLabel.Text = rec ? "STOP" : "REC";
-        RecBtn.Background = (Brush)new BrushConverter().ConvertFromString(rec ? "#F59E0B" : "#E1364A")!;
+        RecBtn.Background = (Brush)new BrushConverter().ConvertFromString(rec ? (paused ? "#F59E0B" : "#E1364A") : "#E1364A")!;
         TimerText.Visibility = rec ? Visibility.Visible : Visibility.Collapsed;
+        PauseBtn.Visibility = rec ? Visibility.Visible : Visibility.Collapsed;
+        PauseBtn.Content = paused ? "Resume" : "Pause";
+        ApplyChip(PauseBtn, paused, paused ? "Resume" : "Pause");
     }
 
     // ================ SCREENSHOT & FOLDERS ================

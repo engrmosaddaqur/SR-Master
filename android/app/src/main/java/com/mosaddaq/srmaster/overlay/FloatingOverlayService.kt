@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import com.mosaddaq.srmaster.MainActivity
 import com.mosaddaq.srmaster.R
@@ -42,6 +43,8 @@ class FloatingOverlayService : Service() {
     private var annotationParams: WindowManager.LayoutParams? = null
     private var toolsBarView: View? = null
     private var toolsBarParams: WindowManager.LayoutParams? = null
+    private var colorPopupView: View? = null
+    private var thicknessPopupView: View? = null
 
     private var menuOpen = false
     private var toolsOpen = false
@@ -49,11 +52,12 @@ class FloatingOverlayService : Service() {
     private var autoFadeRunnable: Runnable? = null
 
     private val paletteColors = listOf(
-        "#FF3B4E", "#FACC15", "#00C9A7", "#0EA5E9", "#7C5CFF", "#FFFFFF"
+        "#FF3B4E", "#F97316", "#FACC15", "#22C55E",
+        "#00C9A7", "#0EA5E9", "#7C5CFF", "#FFFFFF"
     )
-    private var colorIdx = 0
-    private val strokeSizes = listOf(6f, 10f, 16f)
-    private var sizeIdx = 1
+    private var activeColorHex = "#FF3B4E"
+    private val thicknessPresets = listOf(4f, 8f, 12f, 18f, 24f)
+    private var activeThickness = 8f
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -263,6 +267,7 @@ class FloatingOverlayService : Service() {
     private fun openMenu() {
         val bp = bubbleParams ?: return
         if (menuView != null) return
+        closePopups()
         cancelFade()
         bubbleView?.alpha = 1f
 
@@ -390,13 +395,16 @@ class FloatingOverlayService : Service() {
             })
         }
 
-    // ---- Vertical Right-Edge Drawing Toolbar (matching Windows simple layout) ----
+    // ---- Vertical Right-Edge Drawing Toolbar (with Color & Line Thickness Popups) ----
     private fun openTools() {
         if (toolsOpen) return
         toolsOpen = true
         cancelFade()
 
-        val canvas = AnnotationOverlayView(this)
+        val canvas = AnnotationOverlayView(this).apply {
+            currentColor = Color.parseColor(activeColorHex)
+            baseStrokeWidth = activeThickness
+        }
         val cParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -440,7 +448,7 @@ class FloatingOverlayService : Service() {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
                 setColor(Color.parseColor("#F21A1A1D"))
-                setStroke(dp(1), Color.parseColor("#323236"))
+                setStroke(dp(1), Color.parseColor("#36363C"))
             }
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
@@ -452,17 +460,38 @@ class FloatingOverlayService : Service() {
 
         val toolButtons = mutableMapOf<OverlayTool, View>()
         val colorSwatch = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
         }
+        val thicknessBars = mutableListOf<View>()
 
         fun updateSwatch() {
-            val colInt = Color.parseColor(paletteColors[colorIdx])
+            val colInt = Color.parseColor(activeColorHex)
             canvas.currentColor = colInt
             colorSwatch.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(2).toFloat()
+                cornerRadius = dp(3).toFloat()
                 setColor(colInt)
                 setStroke(dp(1), Color.WHITE)
+            }
+        }
+
+        fun updateThicknessBars() {
+            val tier = when {
+                activeThickness <= 6f -> 0
+                activeThickness <= 14f -> 1
+                else -> 2
+            }
+            thicknessBars.forEachIndexed { idx, bar ->
+                val c = when {
+                    idx == tier -> Color.parseColor("#0EA5E9")
+                    idx < tier -> Color.parseColor("#E4E4E7")
+                    else -> Color.parseColor("#71717A")
+                }
+                bar.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(2).toFloat()
+                    setColor(c)
+                }
             }
         }
 
@@ -510,6 +539,7 @@ class FloatingOverlayService : Service() {
         )
         toolDefs.forEach { (tool, glyph) ->
             val tv = toolbarTextBtn(glyph) {
+                closePopups()
                 canvas.currentTool = tool
                 refreshHighlights()
             }
@@ -519,61 +549,321 @@ class FloatingOverlayService : Service() {
 
         // Blackboard toggle
         boardBtn = toolbarTextBtn("▭") {
+            closePopups()
             canvas.whiteboardActive = !canvas.whiteboardActive
             refreshHighlights()
         }
         col.addView(boardBtn)
 
-        // Divider
-        col.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor("#36363A"))
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(1)).apply {
-                topMargin = dp(4)
-                bottomMargin = dp(4)
-            }
-        })
+        col.addView(makeDivider())
 
-        // Color swatch cycler
+        // Color Picker Popup Trigger
         val colorBtn = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply { bottomMargin = dp(2) }
             setOnClickListener {
-                colorIdx = (colorIdx + 1) % paletteColors.size
-                updateSwatch()
-                if (canvas.currentTool == OverlayTool.POINTER || canvas.currentTool == OverlayTool.ERASER) {
-                    canvas.currentTool = OverlayTool.PEN
-                    refreshHighlights()
+                if (colorPopupView != null) {
+                    closeColorPopup()
+                } else {
+                    closeThicknessPopup()
+                    showColorPopup(canvas) {
+                        updateSwatch()
+                        if (canvas.currentTool == OverlayTool.POINTER || canvas.currentTool == OverlayTool.ERASER) {
+                            canvas.currentTool = OverlayTool.PEN
+                            refreshHighlights()
+                        }
+                    }
                 }
             }
         }
         colorBtn.addView(colorSwatch)
         col.addView(colorBtn)
 
-        // Thickness cycler
-        col.addView(toolbarTextBtn("≡") {
-            sizeIdx = (sizeIdx + 1) % strokeSizes.size
-            canvas.baseStrokeWidth = strokeSizes[sizeIdx]
-        })
+        // Line Thickness Popup Trigger (3 graduated visual bars!)
+        val barHeights = listOf(2, 3, 5)
+        val barsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        }
+        barHeights.forEach { h ->
+            val v = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(h)).apply {
+                    topMargin = dp(1)
+                    bottomMargin = dp(1)
+                }
+            }
+            thicknessBars.add(v)
+            barsContainer.addView(v)
+        }
+        val thicknessBtn = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply { bottomMargin = dp(2) }
+            setOnClickListener {
+                if (thicknessPopupView != null) {
+                    closeThicknessPopup()
+                } else {
+                    closeColorPopup()
+                    showThicknessPopup(canvas) {
+                        updateThicknessBars()
+                    }
+                }
+            }
+        }
+        thicknessBtn.addView(barsContainer)
+        col.addView(thicknessBtn)
+
+        col.addView(makeDivider())
 
         // Eraser
         val eraserBtn = toolbarTextBtn("⌫") {
+            closePopups()
             canvas.currentTool = OverlayTool.ERASER
             refreshHighlights()
         }
         toolButtons[OverlayTool.ERASER] = eraserBtn
         col.addView(eraserBtn)
 
-        // Undo
-        col.addView(toolbarTextBtn("↶") { canvas.undo() })
-
-        // Clear All
-        col.addView(toolbarIconBtn(R.drawable.ic_delete, Color.parseColor("#E4E4E7")) {
+        // Undo & Clear (dim when empty)
+        val undoBtn = toolbarTextBtn("↶") {
+            closePopups()
+            canvas.undo()
+        }
+        val clearBtn = toolbarIconBtn(R.drawable.ic_delete, Color.parseColor("#E4E4E7")) {
+            closePopups()
             canvas.clearAll()
-        })
+        }
+
+        fun updateActionStates(hasMarkings: Boolean) {
+            undoBtn.isEnabled = hasMarkings
+            undoBtn.alpha = if (hasMarkings) 1f else 0.35f
+            clearBtn.isEnabled = hasMarkings
+            clearBtn.alpha = if (hasMarkings) 1f else 0.35f
+        }
+        canvas.onMarkingsChanged = { has -> updateActionStates(has) }
+
+        col.addView(undoBtn)
+        col.addView(clearBtn)
 
         updateSwatch()
+        updateThicknessBars()
+        updateActionStates(canvas.hasMarkings())
         refreshHighlights()
         scroll.addView(col)
         return scroll
+    }
+
+    private fun showColorPopup(canvas: AnnotationOverlayView, onPicked: () -> Unit) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#F51A1A1D"))
+                setStroke(dp(1), Color.parseColor("#36363C"))
+            }
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+        }
+
+        paletteColors.forEach { hex ->
+            val selected = hex.equals(activeColorHex, ignoreCase = true)
+            val ring = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2), if (selected) Color.parseColor("#0EA5E9") else Color.TRANSPARENT)
+                }
+                setOnClickListener {
+                    activeColorHex = hex
+                    canvas.currentColor = Color.parseColor(hex)
+                    onPicked()
+                    closeColorPopup()
+                }
+            }
+            ring.addView(View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(hex))
+                    setStroke(dp(1), Color.parseColor("#AAFFFFFF"))
+                }
+            })
+            card.addView(ring)
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            x = dp(56)
+            y = dp(90)
+        }
+
+        colorPopupView = card
+        safeAdd(card, params)
+    }
+
+    private fun showThicknessPopup(canvas: AnnotationOverlayView, onChanged: () -> Unit) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#F51A1A1D"))
+                setStroke(dp(1), Color.parseColor("#36363C"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        header.addView(TextView(this).apply {
+            text = "Line Thickness"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#D4D4D8"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val previewDot = View(this)
+        val previewHolder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(6) }
+            addView(previewDot)
+        }
+        val valueLabel = TextView(this).apply {
+            textSize = 11.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#0EA5E9"))
+        }
+        header.addView(previewHolder)
+        header.addView(valueLabel)
+        card.addView(header)
+
+        val presetRings = mutableListOf<Pair<Float, FrameLayout>>()
+        fun refreshPopup() {
+            val colInt = Color.parseColor(activeColorHex)
+            val d = (activeThickness * 0.72f).toInt().coerceIn(dp(4), dp(20))
+            previewDot.layoutParams = FrameLayout.LayoutParams(d, d, Gravity.CENTER)
+            previewDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colInt)
+            }
+            valueLabel.text = "${activeThickness.toInt()} px"
+            presetRings.forEach { (sz, ring) ->
+                val sel = abs(sz - activeThickness) < 1f
+                ring.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (sel) Color.parseColor("#330EA5E9") else Color.TRANSPARENT)
+                    setStroke(dp(2), if (sel) Color.parseColor("#0EA5E9") else Color.parseColor("#3A3A42"))
+                }
+            }
+        }
+
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        thicknessPresets.forEach { sz ->
+            val ring = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                    marginStart = dp(3)
+                    marginEnd = dp(3)
+                }
+                setOnClickListener {
+                    activeThickness = sz
+                    canvas.baseStrokeWidth = sz
+                    onChanged()
+                    refreshPopup()
+                }
+            }
+            val dotSize = dp((sz * 0.55f).toInt().coerceIn(4, 16))
+            ring.addView(View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(dotSize, dotSize, Gravity.CENTER)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(activeColorHex))
+                }
+            })
+            presetRings.add(sz to ring)
+            presetsRow.addView(ring)
+        }
+        card.addView(presetsRow)
+
+        val seek = SeekBar(this).apply {
+            max = 26 // maps 2..28 px
+            progress = (activeThickness.toInt() - 2).coerceIn(0, 26)
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#0EA5E9"))
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(190), LinearLayout.LayoutParams.WRAP_CONTENT)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    activeThickness = (progress + 2).toFloat()
+                    canvas.baseStrokeWidth = activeThickness
+                    onChanged()
+                    refreshPopup()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        card.addView(seek)
+
+        refreshPopup()
+
+        val params = WindowManager.LayoutParams(
+            dp(214),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            x = dp(56)
+            y = dp(122)
+        }
+
+        thicknessPopupView = card
+        safeAdd(card, params)
+    }
+
+    private fun closeColorPopup() {
+        colorPopupView?.let { safeRemove(it) }
+        colorPopupView = null
+    }
+
+    private fun closeThicknessPopup() {
+        thicknessPopupView?.let { safeRemove(it) }
+        thicknessPopupView = null
+    }
+
+    private fun closePopups() {
+        closeColorPopup()
+        closeThicknessPopup()
+    }
+
+    private fun makeDivider(): View = View(this).apply {
+        setBackgroundColor(Color.parseColor("#36363C"))
+        layoutParams = LinearLayout.LayoutParams(dp(24), dp(1)).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(4)
+        }
     }
 
     private fun toolbarTextBtn(glyph: String, onClick: () -> Unit): TextView =
@@ -599,6 +889,7 @@ class FloatingOverlayService : Service() {
         }
 
     private fun closeTools() {
+        closePopups()
         toolsBarView?.let { safeRemove(it) }
         toolsBarView = null
         toolsBarParams = null

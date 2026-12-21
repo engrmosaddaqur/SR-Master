@@ -6,12 +6,15 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -45,11 +48,16 @@ class AnnotationOverlayView(context: Context) : View(context) {
     var currentTool: OverlayTool = OverlayTool.POINTER
     var currentColor: Int = Color.parseColor("#FF3B4E")
     var baseStrokeWidth: Float = 8f
+        set(value) {
+            field = value.coerceIn(2f, 36f)
+        }
     var whiteboardActive: Boolean = false
         set(value) {
             field = value
             invalidate()
         }
+
+    var onMarkingsChanged: ((Boolean) -> Unit)? = null
 
     private val strokes = mutableListOf<DrawnStroke>()
     private var activeStroke: DrawnStroke? = null
@@ -70,6 +78,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
         textSize = 36f
     }
     private val tempPath = Path()
+    private val tempRect = RectF()
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (currentTool == OverlayTool.POINTER) {
@@ -95,10 +104,11 @@ class AnnotationOverlayView(context: Context) : View(context) {
                             stepNumber = stepCounter++
                         )
                     )
+                    onMarkingsChanged?.invoke(true)
                     invalidate()
                     return true
                 }
-                val width = if (currentTool == OverlayTool.HIGHLIGHT) baseStrokeWidth * 3.4f else baseStrokeWidth
+                val width = if (currentTool == OverlayTool.HIGHLIGHT) max(24f, baseStrokeWidth * 3.4f) else baseStrokeWidth
                 activeStroke = DrawnStroke(
                     tool = currentTool,
                     color = currentColor,
@@ -116,7 +126,12 @@ class AnnotationOverlayView(context: Context) : View(context) {
                 }
                 val s = activeStroke ?: return false
                 when (s.tool) {
-                    OverlayTool.PEN, OverlayTool.HIGHLIGHT -> s.points.add(PointF(x, y))
+                    OverlayTool.PEN, OverlayTool.HIGHLIGHT -> {
+                        val last = s.points.last()
+                        if (hypot(x - last.x, y - last.y) >= 2.0f) {
+                            s.points.add(PointF(x, y))
+                        }
+                    }
                     else -> {
                         if (s.points.size == 1) s.points.add(PointF(x, y))
                         else s.points[1].set(x, y)
@@ -126,15 +141,28 @@ class AnnotationOverlayView(context: Context) : View(context) {
                 return true
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 val s = activeStroke
                 if (s != null) {
-                    if (s.points.size >= 2 || s.tool == OverlayTool.PEN || s.tool == OverlayTool.HIGHLIGHT) {
+                    val isShape = s.tool == OverlayTool.RECT ||
+                        s.tool == OverlayTool.CIRCLE ||
+                        s.tool == OverlayTool.LINE ||
+                        s.tool == OverlayTool.ARROW
+                    val validShape = s.points.size >= 2 &&
+                        hypot(s.points[1].x - s.points[0].x, s.points[1].y - s.points[0].y) >= 8f
+                    if (validShape || (!isShape && (s.tool == OverlayTool.PEN || s.tool == OverlayTool.HIGHLIGHT))) {
                         strokes.add(s)
+                        onMarkingsChanged?.invoke(true)
                     }
                     activeStroke = null
                     invalidate()
                 }
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                activeStroke = null
+                invalidate()
                 return true
             }
         }
@@ -158,17 +186,25 @@ class AnnotationOverlayView(context: Context) : View(context) {
         drawPaint.alpha = if (s.tool == OverlayTool.HIGHLIGHT) 105 else 255
         drawPaint.strokeWidth = s.strokeWidth
         drawPaint.style = Paint.Style.STROKE
+        drawPaint.strokeCap = Paint.Cap.ROUND
 
         when (s.tool) {
             OverlayTool.PEN, OverlayTool.HIGHLIGHT -> {
                 tempPath.reset()
-                tempPath.moveTo(s.points[0].x, s.points[0].y)
                 if (s.points.size == 1) {
                     canvas.drawPoint(s.points[0].x, s.points[0].y, drawPaint)
                 } else {
+                    // Quadratic Bézier smoothing for crisp ink curves
+                    tempPath.moveTo(s.points[0].x, s.points[0].y)
                     for (i in 1 until s.points.size) {
-                        tempPath.lineTo(s.points[i].x, s.points[i].y)
+                        val prev = s.points[i - 1]
+                        val curr = s.points[i]
+                        val midX = (prev.x + curr.x) / 2f
+                        val midY = (prev.y + curr.y) / 2f
+                        tempPath.quadTo(prev.x, prev.y, midX, midY)
                     }
+                    val last = s.points.last()
+                    tempPath.lineTo(last.x, last.y)
                     canvas.drawPath(tempPath, drawPaint)
                 }
             }
@@ -177,14 +213,16 @@ class AnnotationOverlayView(context: Context) : View(context) {
                 if (s.points.size < 2) return
                 val a = s.points[0]
                 val b = s.points[1]
-                canvas.drawRect(min(a.x, b.x), min(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y), drawPaint)
+                tempRect.set(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
+                canvas.drawRoundRect(tempRect, 6f, 6f, drawPaint)
             }
 
             OverlayTool.CIRCLE -> {
                 if (s.points.size < 2) return
                 val a = s.points[0]
                 val b = s.points[1]
-                canvas.drawOval(min(a.x, b.x), min(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y), drawPaint)
+                tempRect.set(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
+                canvas.drawOval(tempRect, drawPaint)
             }
 
             OverlayTool.LINE -> {
@@ -198,30 +236,52 @@ class AnnotationOverlayView(context: Context) : View(context) {
                 if (s.points.size < 2) return
                 val a = s.points[0]
                 val b = s.points[1]
-                canvas.drawLine(a.x, a.y, b.x, b.y, drawPaint)
-                val angle = atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())
-                val headLen = (s.strokeWidth * 3.8f).coerceAtLeast(24f)
-                val w1x = (b.x - headLen * cos(angle - 0.52)).toFloat()
-                val w1y = (b.y - headLen * sin(angle - 0.52)).toFloat()
-                val w2x = (b.x - headLen * cos(angle + 0.52)).toFloat()
-                val w2y = (b.y - headLen * sin(angle + 0.52)).toFloat()
-                tempPath.reset()
-                tempPath.moveTo(b.x, b.y)
-                tempPath.lineTo(w1x, w1y)
-                tempPath.moveTo(b.x, b.y)
-                tempPath.lineTo(w2x, w2y)
-                canvas.drawPath(tempPath, drawPaint)
+                val dx = b.x - a.x
+                val dy = b.y - a.y
+                val len = hypot(dx, dy)
+                val headLen = (s.strokeWidth * 3.4f).coerceAtLeast(24f)
+
+                var shaftEndX = b.x
+                var shaftEndY = b.y
+                if (len > headLen * 0.7f) {
+                    val shrink = headLen * 0.65f
+                    shaftEndX = b.x - (dx / len) * shrink
+                    shaftEndY = b.y - (dy / len) * shrink
+                }
+
+                drawPaint.strokeCap = Paint.Cap.BUTT
+                canvas.drawLine(a.x, a.y, shaftEndX, shaftEndY, drawPaint)
+                drawPaint.strokeCap = Paint.Cap.ROUND
+
+                if (len > 8f) {
+                    val angle = atan2(dy.toDouble(), dx.toDouble())
+                    val headAngle = 0.50
+                    val w1x = (b.x - headLen * cos(angle - headAngle)).toFloat()
+                    val w1y = (b.y - headLen * sin(angle - headAngle)).toFloat()
+                    val w2x = (b.x - headLen * cos(angle + headAngle)).toFloat()
+                    val w2y = (b.y - headLen * sin(angle + headAngle)).toFloat()
+                    tempPath.reset()
+                    tempPath.moveTo(b.x, b.y)
+                    tempPath.lineTo(w1x, w1y)
+                    tempPath.lineTo(w2x, w2y)
+                    tempPath.close()
+                    fillPaint.color = s.color
+                    fillPaint.alpha = 255
+                    canvas.drawPath(tempPath, fillPaint)
+                }
             }
 
             OverlayTool.STEP -> {
                 val pt = s.points[0]
-                val r = 30f
+                val r = (24f + s.strokeWidth * 1.1f).coerceIn(26f, 44f)
                 fillPaint.color = s.color
+                fillPaint.alpha = 255
                 canvas.drawCircle(pt.x, pt.y, r, fillPaint)
                 drawPaint.color = Color.WHITE
                 drawPaint.strokeWidth = 4f
                 drawPaint.alpha = 255
                 canvas.drawCircle(pt.x, pt.y, r, drawPaint)
+                textPaint.textSize = r * 1.05f
                 val fm = textPaint.fontMetrics
                 val textY = pt.y - (fm.ascent + fm.descent) / 2f
                 canvas.drawText(s.stepNumber.toString(), pt.x, textY, textPaint)
@@ -232,31 +292,80 @@ class AnnotationOverlayView(context: Context) : View(context) {
     }
 
     private fun eraseNear(x: Float, y: Float) {
-        val threshold = 48f
+        val threshold = max(36f, baseStrokeWidth * 3.5f)
         val removed = strokes.removeAll { s ->
             if (s.points.isEmpty()) return@removeAll false
             when (s.tool) {
-                OverlayTool.PEN, OverlayTool.HIGHLIGHT -> s.points.any { pt -> hypot(pt.x - x, pt.y - y) <= threshold }
-                OverlayTool.STEP -> hypot(s.points[0].x - x, s.points[0].y - y) <= threshold + 20f
-                else -> {
+                OverlayTool.PEN, OverlayTool.HIGHLIGHT ->
+                    s.points.any { pt -> hypot(pt.x - x, pt.y - y) <= threshold + s.strokeWidth * 0.5f }
+                OverlayTool.STEP -> {
+                    val r = (24f + s.strokeWidth * 1.1f).coerceIn(26f, 44f)
+                    hypot(s.points[0].x - x, s.points[0].y - y) <= r + threshold * 0.45f
+                }
+                OverlayTool.LINE, OverlayTool.ARROW -> {
                     if (s.points.size < 2) {
                         hypot(s.points[0].x - x, s.points[0].y - y) <= threshold
                     } else {
-                        val a = s.points[0]
-                        val b = s.points[1]
-                        x in (min(a.x, b.x) - threshold)..(maxOf(a.x, b.x) + threshold) &&
-                            y in (min(a.y, b.y) - threshold)..(maxOf(a.y, b.y) + threshold)
+                        distanceToSegment(x, y, s.points[0].x, s.points[0].y, s.points[1].x, s.points[1].y) <= threshold
                     }
                 }
+                OverlayTool.RECT -> {
+                    if (s.points.size < 2) {
+                        hypot(s.points[0].x - x, s.points[0].y - y) <= threshold
+                    } else {
+                        val l = min(s.points[0].x, s.points[1].x)
+                        val r = max(s.points[0].x, s.points[1].x)
+                        val t = min(s.points[0].y, s.points[1].y)
+                        val b = max(s.points[0].y, s.points[1].y)
+                        distanceToSegment(x, y, l, t, r, t) <= threshold ||
+                            distanceToSegment(x, y, r, t, r, b) <= threshold ||
+                            distanceToSegment(x, y, r, b, l, b) <= threshold ||
+                            distanceToSegment(x, y, l, b, l, t) <= threshold
+                    }
+                }
+                OverlayTool.CIRCLE -> {
+                    if (s.points.size < 2) {
+                        hypot(s.points[0].x - x, s.points[0].y - y) <= threshold
+                    } else {
+                        val l = min(s.points[0].x, s.points[1].x)
+                        val r = max(s.points[0].x, s.points[1].x)
+                        val t = min(s.points[0].y, s.points[1].y)
+                        val b = max(s.points[0].y, s.points[1].y)
+                        val cx = (l + r) / 2f
+                        val cy = (t + b) / 2f
+                        val rx = max(1f, (r - l) / 2f)
+                        val ry = max(1f, (b - t) / 2f)
+                        val nx = (x - cx) / rx
+                        val ny = (y - cy) / ry
+                        val dNorm = hypot(nx, ny)
+                        abs(dNorm - 1f) * min(rx, ry) <= threshold
+                    }
+                }
+                OverlayTool.POINTER, OverlayTool.ERASER -> false
             }
         }
-        if (removed) invalidate()
+        if (removed) {
+            onMarkingsChanged?.invoke(strokes.isNotEmpty())
+            invalidate()
+        }
+    }
+
+    private fun distanceToSegment(px: Float, py: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 0.001f) return hypot(px - x1, py - y1)
+        val t = (((px - x1) * dx + (py - y1) * dy) / lenSq).coerceIn(0f, 1f)
+        val projX = x1 + t * dx
+        val projY = y1 + t * dy
+        return hypot(px - projX, py - projY)
     }
 
     fun undo() {
         if (strokes.isNotEmpty()) {
             val removed = strokes.removeAt(strokes.lastIndex)
             if (removed.tool == OverlayTool.STEP && stepCounter > 1) stepCounter--
+            onMarkingsChanged?.invoke(strokes.isNotEmpty())
             invalidate()
         }
     }
@@ -266,6 +375,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
             strokes.clear()
             activeStroke = null
             stepCounter = 1
+            onMarkingsChanged?.invoke(false)
             invalidate()
         }
     }

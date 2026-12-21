@@ -218,6 +218,11 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <!-- Always on Top Pin -->
+                        <Button x:Name="PinBtn" Style="{StaticResource ChromeIconBtn}" ToolTip="Always on Top" Click="PinBtn_Click">
+                            <Path x:Name="PinIcon" Data="M12,17 L12,22 M8,3 L16,3 L15,9 L18,12 L6,12 L9,9 Z"
+                                  Width="13" Height="13" Stretch="Uniform" Stroke="#A1A1AA" StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Button>
                         <!-- Settings -->
                         <Button Style="{StaticResource ChromeIconBtn}" ToolTip="Settings" Click="ToggleSettingsDrawer_Click">
                             <Path Data="M12,9 A3,3 0 1,1 12,15 A3,3 0 1,1 12,9 M12,3 L12,5 M12,19 L12,21 M3,12 L5,12 M19,12 L21,12 M5.6,5.6 L7,7 M17,17 L18.4,18.4 M18.4,5.6 L17,7 M7,17 L5.6,18.4"
@@ -310,12 +315,13 @@
                     </StackPanel>
                 </Button>
 
-                <!-- Big Red REC / STOP Circle -->
+                <!-- Big Red REC / STOP Circle + Pause/Resume Pill -->
                 <StackPanel Grid.Column="4" VerticalAlignment="Center" Margin="12,0,0,0">
                     <Button x:Name="RecBtn" Style="{StaticResource RecCircleBtn}" Background="#E1364A" Click="RecBtn_Click" ToolTip="Start / Stop recording">
                         <TextBlock x:Name="RecBtnLabel" Text="REC" FontSize="17" FontWeight="Bold" Foreground="White" />
                     </Button>
                     <TextBlock x:Name="TimerText" Text="00:00:00" FontSize="10.5" FontFamily="Consolas" Foreground="#A1A1AA" HorizontalAlignment="Center" Margin="0,2,0,0" Visibility="Collapsed" />
+                    <Button x:Name="PauseBtn" Style="{StaticResource ChipBtn}" Content="Pause" Padding="10,2" Margin="0,4,0,0" FontSize="10.5" HorizontalAlignment="Center" Visibility="Collapsed" Click="PauseBtn_Click" ToolTip="Pause / Resume recording" />
                 </StackPanel>
             </Grid>
 
