@@ -209,9 +209,6 @@
                                 <MenuItem x:Name="ModeFullScreenItem" Style="{StaticResource DarkMenuItem}" Header="✓  Full Screen" Click="ModeFullScreen_Click" />
                                 <MenuItem x:Name="ModeNoTaskbarItem" Style="{StaticResource DarkMenuItem}" Header="    Full Screen without Taskbar" Click="ModeNoTaskbar_Click" />
                                 <MenuItem x:Name="ModeRegionItem" Style="{StaticResource DarkMenuItem}" Header="    Select Region..." Click="ModeSelectRegion_Click" />
-                                <Separator Background="#3A3A3D" Margin="4,3" />
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Instant Screenshot &amp; Copy (PNG)" Click="Screenshot_Click" />
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Screenshot — Select Region..." Click="RegionScreenshot_Click" />
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>

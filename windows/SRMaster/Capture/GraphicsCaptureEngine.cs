@@ -148,28 +148,39 @@ public sealed class GraphicsCaptureEngine : IDisposable
         _activeAudioMonoOnly = options.CaptureMicrophone && !options.CaptureSystemAudio;
 
         bool hasAudio = options.CaptureSystemAudio || options.CaptureMicrophone;
+        string workTempDir = Path.Combine(Path.GetTempPath(), "SRMaster");
         if (_usedFfmpegForCurrent)
         {
+            Directory.CreateDirectory(workTempDir);
             _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}.mp4");
             _currentVideoTempPath = hasAudio
-                ? Path.Combine(options.OutputDirectory, $".sr_tmp_{timestamp}.mp4")
+                ? Path.Combine(workTempDir, $"sr_tmp_{timestamp}.mp4")
                 : _currentPrimaryPath;
+            _currentMicPath = options.CaptureMicrophone
+                ? Path.Combine(workTempDir, $"sr_tmp_{timestamp}_mic.wav")
+                : null;
+            _currentSystemPath = options.CaptureSystemAudio
+                ? Path.Combine(workTempDir, $"sr_tmp_{timestamp}_system.wav")
+                : null;
         }
         else
         {
+            // No muxer available — produce strictly one standalone AVI file with no sidecar WAV files
             _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}.avi");
             _currentVideoTempPath = _currentPrimaryPath;
+            _currentMicPath = null;
+            _currentSystemPath = null;
         }
-
-        _currentMicPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}_mic.wav");
-        _currentSystemPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}_system.wav");
 
         _cts = new CancellationTokenSource();
         _isRecording = true;
         _isPaused = false;
         _isAudioOnly = false;
 
-        StartAudioPipelines(options);
+        if (_usedFfmpegForCurrent)
+        {
+            StartAudioPipelines(options);
+        }
 
         StatusChanged?.Invoke("Recording");
         var bounds = (options.RegionLeft.HasValue && options.RegionTop.HasValue &&
@@ -361,27 +372,30 @@ public sealed class GraphicsCaptureEngine : IDisposable
                     if (muxed && File.Exists(_currentPrimaryPath))
                     {
                         TryDelete(_currentVideoTempPath);
-                        TryDelete(_currentSystemPath);
-                        TryDelete(_currentMicPath);
                     }
-                    else
+                    else if (File.Exists(_currentVideoTempPath))
                     {
-                        // Preserve video track cleanly if audio mux fails
-                        try
-                        {
-                            if (File.Exists(_currentPrimaryPath)) File.Delete(_currentPrimaryPath);
-                            File.Move(_currentVideoTempPath, _currentPrimaryPath);
-                        }
-                        catch
+                        // Preserve single video file cleanly if audio mux fails
+                        if (!MoveOrCopyReplace(_currentVideoTempPath, _currentPrimaryPath))
                         {
                             _currentPrimaryPath = _currentVideoTempPath;
                         }
                     }
                 }
+                else if (!string.Equals(_currentVideoTempPath, _currentPrimaryPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDelete(_currentVideoTempPath);
+                }
+
+                // Always remove temporary sidecar audio files so only one video file remains
+                TryDelete(_currentSystemPath);
+                TryDelete(_currentMicPath);
             }
             else if (!_isAudioOnly)
             {
                 RemoveIfEmpty(_currentPrimaryPath, 256);
+                TryDelete(_currentSystemPath);
+                TryDelete(_currentMicPath);
             }
 
             if (_isAudioOnly && _currentPrimaryPath != null && !File.Exists(_currentPrimaryPath))
@@ -401,6 +415,8 @@ public sealed class GraphicsCaptureEngine : IDisposable
             _isAudioOnly = false;
             _usedFfmpegForCurrent = false;
             _currentVideoTempPath = null;
+            _currentMicPath = null;
+            _currentSystemPath = null;
             StatusChanged?.Invoke(_currentPrimaryPath != null ? "Saved" : "Ready");
             return _currentPrimaryPath;
         }
@@ -419,13 +435,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
         bool hasMic = !string.IsNullOrEmpty(micWavPath) && File.Exists(micWavPath);
         if (!hasSys && !hasMic)
         {
-            try
-            {
-                if (File.Exists(outputMp4Path)) File.Delete(outputMp4Path);
-                File.Move(videoPath, outputMp4Path);
-                return true;
-            }
-            catch { return false; }
+            return MoveOrCopyReplace(videoPath, outputMp4Path);
         }
 
         string chFlag = monoOnly || (!hasSys && hasMic) ? "-ac 1" : "-ac 2";
@@ -468,6 +478,29 @@ public sealed class GraphicsCaptureEngine : IDisposable
         catch
         {
             return false;
+        }
+    }
+
+    private static bool MoveOrCopyReplace(string sourcePath, string destinationPath)
+    {
+        try
+        {
+            if (File.Exists(destinationPath)) File.Delete(destinationPath);
+            File.Move(sourcePath, destinationPath);
+            return true;
+        }
+        catch
+        {
+            try
+            {
+                File.Copy(sourcePath, destinationPath, overwrite: true);
+                TryDelete(sourcePath);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 
