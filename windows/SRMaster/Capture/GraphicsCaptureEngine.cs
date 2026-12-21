@@ -24,7 +24,11 @@ public sealed record RecordingOptions(
     bool CaptureSystemAudio,
     bool CaptureMicrophone,
     string? MicDeviceName,
-    bool ShowCursor
+    bool ShowCursor,
+    int? RegionLeft = null,
+    int? RegionTop = null,
+    int? RegionWidth = null,
+    int? RegionHeight = null
 );
 
 /// <summary>
@@ -62,18 +66,20 @@ public sealed class GraphicsCaptureEngine : IDisposable
     public bool IsAudioOnly => _isAudioOnly;
     public string? LastSavedPath => _currentPrimaryPath;
 
-    public static string CaptureScreenshotPng(string? outputDirectory = null)
+    public static string CaptureScreenshotPng(string? outputDirectory = null, Rectangle? region = null)
     {
         var dir = string.IsNullOrWhiteSpace(outputDirectory) ? DefaultScreenshotDirectory : outputDirectory;
         Directory.CreateDirectory(dir);
-        var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+        var bounds = region ?? (Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080));
+        var w = Math.Max(2, bounds.Width);
+        var h = Math.Max(2, bounds.Height);
         var timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff");
         var path = Path.Combine(dir, $"SR_Master_Shot_{timestamp}.png");
 
-        using var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+        using var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
         using (var gfx = Graphics.FromImage(bmp))
         {
-            gfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+            gfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
         }
         bmp.Save(path, ImageFormat.Png);
         return path;
@@ -97,12 +103,17 @@ public sealed class GraphicsCaptureEngine : IDisposable
         StartAudioPipelines(options);
 
         StatusChanged?.Invoke("Recording");
-        var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, options.Width, options.Height);
+        var bounds = (options.RegionLeft.HasValue && options.RegionTop.HasValue &&
+                      options.RegionWidth.HasValue && options.RegionHeight.HasValue &&
+                      options.RegionWidth.Value >= 16 && options.RegionHeight.Value >= 16)
+            ? new Rectangle(options.RegionLeft.Value, options.RegionTop.Value, options.RegionWidth.Value, options.RegionHeight.Value)
+            : (Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, options.Width, options.Height));
+
         var fps = Math.Clamp(options.FrameRate, 5, 30);
         var quality = MapBitrateToJpegQuality(options.VideoBitrateBps);
-        var targetWidth = options.Width > 0 ? Math.Min(options.Width, bounds.Width) : bounds.Width;
-        var targetHeight = options.Height > 0 ? Math.Min(options.Height, bounds.Height) : bounds.Height;
-        // Preserve screen aspect ratio within target bounds
+        var targetWidth = options.RegionWidth.HasValue ? bounds.Width : (options.Width > 0 ? Math.Min(options.Width, bounds.Width) : bounds.Width);
+        var targetHeight = options.RegionHeight.HasValue ? bounds.Height : (options.Height > 0 ? Math.Min(options.Height, bounds.Height) : bounds.Height);
+        // Preserve aspect ratio within target bounds
         double scale = Math.Min((double)targetWidth / bounds.Width, (double)targetHeight / bounds.Height);
         if (scale <= 0 || scale > 1.0) scale = 1.0;
         int outW = Math.Max(2, ((int)Math.Round(bounds.Width * scale)) & ~1);

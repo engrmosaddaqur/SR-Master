@@ -50,6 +50,7 @@ import windowsEngineCs from '../../windows/SRMaster/Capture/GraphicsCaptureEngin
 import windowsNativeMethodsCs from '../../windows/SRMaster/Overlay/NativeMethods.cs?raw';
 import windowsAnnotationOverlayCs from '../../windows/SRMaster/Overlay/AnnotationOverlayWindow.cs?raw';
 import windowsFloatingControlCs from '../../windows/SRMaster/Overlay/FloatingControlWindow.cs?raw';
+import windowsRegionSelectorCs from '../../windows/SRMaster/Overlay/RegionSelectorWindow.cs?raw';
 import windowsInstallerIss from '../../windows/installer.iss?raw';
 
 import sharedSchema from '../../shared/Models/recording-schema.json?raw';
@@ -312,8 +313,15 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
     path: 'windows/SRMaster/Overlay/FloatingControlWindow.cs',
     platform: 'windows',
     language: 'csharp',
-    description: 'Draggable middle-right floating button, action menu, and marking toolbar excluded from capture via WDA_EXCLUDEFROMCAPTURE.',
+    description: 'Vertical right-edge drawing toolbar and draggable red floating bubble excluded from capture via WDA_EXCLUDEFROMCAPTURE.',
     content: windowsFloatingControlCs,
+  },
+  {
+    path: 'windows/SRMaster/Overlay/RegionSelectorWindow.cs',
+    platform: 'windows',
+    language: 'csharp',
+    description: 'Full-screen translucent drag-to-select recording region overlay with DPI-scaled pixel bounds.',
+    content: windowsRegionSelectorCs,
   },
   {
     path: 'windows/installer.iss',

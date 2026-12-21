@@ -13,32 +13,42 @@ public enum OverlayTool
     Pointer,
     Pen,
     Highlight,
-    Arrow,
     Rect,
     Circle,
-    Triangle,
+    Arrow,
+    Line,
+    Text,
+    Step,
     Eraser
 }
 
 /// <summary>
 /// Full-screen transparent annotation canvas for live screen marking.
 /// Intentionally NOT excluded from capture so every drawing (pen, highlighter,
-/// arrow, rectangle, circle, triangle) IS genuinely captured in the recorded video.
-/// In Pointer mode, WS_EX_TRANSPARENT lets clicks pass straight through to apps below.
+/// rectangle, circle, arrow, line, text, step badge, whiteboard) IS genuinely
+/// captured inside the recorded video!
+/// In Pointer mode, WS_EX_TRANSPARENT lets mouse clicks pass straight through.
 /// </summary>
 public sealed class AnnotationOverlayWindow : Window
 {
     private readonly Canvas _canvas;
     private readonly List<FrameworkElement> _elements = new();
     private OverlayTool _tool = OverlayTool.Pointer;
-    private Color _color = Color.FromRgb(0xFF, 0x45, 0x45);
+    private Color _color = Color.FromRgb(0xFF, 0x3B, 0x4E);
+    private double _strokeThickness = 4;
+    private bool _whiteboardActive;
+    private int _stepCounter = 1;
     private bool _isDrawing;
     private Point _startPoint;
     private Polyline? _activePolyline;
     private FrameworkElement? _activeShape;
+    private TextBox? _activeTextBox;
 
     public bool HasDrawings => _elements.Count > 0;
     public OverlayTool CurrentTool => _tool;
+    public bool IsWhiteboardActive => _whiteboardActive;
+    public Color CurrentColor => _color;
+    public double CurrentThickness => _strokeThickness;
 
     public AnnotationOverlayWindow()
     {
@@ -64,7 +74,8 @@ public sealed class AnnotationOverlayWindow : Window
 
         SourceInitialized += (_, _) =>
         {
-            NativeMethods.ConfigureFloatingToolWindow(this, noActivate: true);
+            // Keep focus enabled when typing text annotations
+            NativeMethods.ConfigureFloatingToolWindow(this, noActivate: false);
             // Intentionally do NOT call ExcludeFromCapture(this) so live markings
             // ARE visible inside the recorded video!
             ApplyToolInteractivity();
@@ -77,6 +88,7 @@ public sealed class AnnotationOverlayWindow : Window
 
     public void SetTool(OverlayTool tool)
     {
+        CommitActiveTextBox();
         _tool = tool;
         ApplyToolInteractivity();
     }
@@ -86,39 +98,84 @@ public sealed class AnnotationOverlayWindow : Window
         _color = color;
     }
 
+    public void SetThickness(double thickness)
+    {
+        _strokeThickness = Math.Clamp(thickness, 2, 12);
+    }
+
+    public void ToggleWhiteboard()
+    {
+        _whiteboardActive = !_whiteboardActive;
+        ApplyToolInteractivity();
+    }
+
     public void Undo()
     {
+        CommitActiveTextBox();
         if (_elements.Count == 0) return;
         var last = _elements[^1];
         _elements.RemoveAt(_elements.Count - 1);
         _canvas.Children.Remove(last);
+        if (_stepCounter > 1 && last.Tag as string == "step")
+            _stepCounter--;
     }
 
     public void ClearAll()
     {
+        CommitActiveTextBox();
         _elements.Clear();
         _canvas.Children.Clear();
         _activePolyline = null;
         _activeShape = null;
         _isDrawing = false;
+        _stepCounter = 1;
     }
 
     private void ApplyToolInteractivity()
     {
-        bool passThrough = _tool == OverlayTool.Pointer;
+        bool passThrough = _tool == OverlayTool.Pointer && !_whiteboardActive;
         NativeMethods.SetClickThrough(this, passThrough);
-        // Virtually invisible 1/255 alpha fill guarantees WPF receives mouse input
-        // across the entire screen when drawing, while remaining completely invisible.
-        _canvas.Background = passThrough
-            ? Brushes.Transparent
-            : new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
-        Cursor = passThrough ? Cursors.Arrow : (_tool == OverlayTool.Eraser ? Cursors.No : Cursors.Cross);
+
+        if (_whiteboardActive)
+        {
+            _canvas.Background = new SolidColorBrush(Color.FromRgb(0x16, 0x18, 0x1D));
+        }
+        else if (passThrough)
+        {
+            _canvas.Background = Brushes.Transparent;
+        }
+        else
+        {
+            // Virtually invisible 1/255 alpha fill receives mouse input reliably everywhere
+            _canvas.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        }
+
+        Cursor = passThrough
+            ? Cursors.Arrow
+            : _tool == OverlayTool.Eraser
+                ? Cursors.No
+                : _tool == OverlayTool.Text
+                    ? Cursors.IBeam
+                    : Cursors.Cross;
     }
 
     private void OnCanvasMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_tool == OverlayTool.Pointer) return;
         var pt = e.GetPosition(_canvas);
+
+        if (_tool == OverlayTool.Text)
+        {
+            CommitActiveTextBox();
+            SpawnTextBox(pt);
+            return;
+        }
+
+        if (_tool == OverlayTool.Step)
+        {
+            AddStepBadge(pt, _stepCounter++);
+            return;
+        }
 
         if (_tool == OverlayTool.Eraser)
         {
@@ -136,13 +193,13 @@ public sealed class AnnotationOverlayWindow : Window
         {
             bool isHighlight = _tool == OverlayTool.Highlight;
             var strokeColor = isHighlight
-                ? Color.FromArgb(110, _color.R, _color.G, _color.B)
+                ? Color.FromArgb(115, _color.R, _color.G, _color.B)
                 : _color;
 
             var poly = new Polyline
             {
                 Stroke = new SolidColorBrush(strokeColor),
-                StrokeThickness = isHighlight ? 20 : 4,
+                StrokeThickness = isHighlight ? _strokeThickness * 4.5 : _strokeThickness,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
@@ -157,10 +214,7 @@ public sealed class AnnotationOverlayWindow : Window
         {
             var shape = BuildPreviewShape(pt, pt);
             _activeShape = shape;
-            if (shape != null)
-            {
-                _canvas.Children.Add(shape);
-            }
+            if (shape != null) _canvas.Children.Add(shape);
         }
     }
 
@@ -181,15 +235,9 @@ public sealed class AnnotationOverlayWindow : Window
             return;
         }
 
-        if (_activeShape != null)
-        {
-            _canvas.Children.Remove(_activeShape);
-        }
+        if (_activeShape != null) _canvas.Children.Remove(_activeShape);
         _activeShape = BuildPreviewShape(_startPoint, pt);
-        if (_activeShape != null)
-        {
-            _canvas.Children.Add(_activeShape);
-        }
+        if (_activeShape != null) _canvas.Children.Add(_activeShape);
     }
 
     private void OnCanvasMouseUp(object sender, MouseButtonEventArgs e)
@@ -204,6 +252,103 @@ public sealed class AnnotationOverlayWindow : Window
         }
         _activePolyline = null;
         _activeShape = null;
+    }
+
+    private void SpawnTextBox(Point pt)
+    {
+        var tb = new TextBox
+        {
+            MinWidth = 100,
+            FontSize = Math.Max(15, _strokeThickness * 3.8),
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(_color),
+            Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x16, 0x18, 0x1D)),
+            BorderBrush = new SolidColorBrush(_color),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6, 3, 6, 3),
+            AcceptsReturn = false
+        };
+        Canvas.SetLeft(tb, pt.X);
+        Canvas.SetTop(tb, pt.Y - 14);
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter || e.Key == Key.Escape)
+            {
+                if (e.Key == Key.Escape) tb.Text = "";
+                CommitActiveTextBox();
+                e.Handled = true;
+            }
+        };
+        tb.LostFocus += (_, _) => CommitActiveTextBox();
+
+        _activeTextBox = tb;
+        _canvas.Children.Add(tb);
+        Activate();
+        tb.Focus();
+    }
+
+    private void CommitActiveTextBox()
+    {
+        if (_activeTextBox == null) return;
+        var tb = _activeTextBox;
+        _activeTextBox = null;
+
+        double left = Canvas.GetLeft(tb);
+        double top = Canvas.GetTop(tb);
+        string text = tb.Text.Trim();
+        _canvas.Children.Remove(tb);
+
+        if (string.IsNullOrEmpty(text)) return;
+
+        var label = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xAA, 0x11, 0x13, 0x18)),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2, 6, 2),
+            IsHitTestVisible = true,
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = tb.FontSize,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = tb.Foreground
+            }
+        };
+        Canvas.SetLeft(label, left);
+        Canvas.SetTop(label, top);
+        _canvas.Children.Add(label);
+        _elements.Add(label);
+    }
+
+    private void AddStepBadge(Point pt, int num)
+    {
+        double size = 28;
+        var grid = new Grid
+        {
+            Width = size,
+            Height = size,
+            Tag = "step",
+            IsHitTestVisible = true
+        };
+        grid.Children.Add(new Ellipse
+        {
+            Fill = new SolidColorBrush(_color),
+            Stroke = Brushes.White,
+            StrokeThickness = 2
+        });
+        grid.Children.Add(new TextBlock
+        {
+            Text = num.ToString(),
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Canvas.SetLeft(grid, pt.X - size / 2.0);
+        Canvas.SetTop(grid, pt.Y - size / 2.0);
+        _canvas.Children.Add(grid);
+        _elements.Add(grid);
     }
 
     private FrameworkElement? BuildPreviewShape(Point start, Point end)
@@ -223,9 +368,9 @@ public sealed class AnnotationOverlayWindow : Window
                     Width = Math.Max(2, w),
                     Height = Math.Max(2, h),
                     Stroke = brush,
-                    StrokeThickness = 4,
-                    RadiusX = 4,
-                    RadiusY = 4,
+                    StrokeThickness = _strokeThickness,
+                    RadiusX = 3,
+                    RadiusY = 3,
                     IsHitTestVisible = true
                 };
                 Canvas.SetLeft(rect, x);
@@ -239,29 +384,27 @@ public sealed class AnnotationOverlayWindow : Window
                     Width = Math.Max(2, w),
                     Height = Math.Max(2, h),
                     Stroke = brush,
-                    StrokeThickness = 4,
+                    StrokeThickness = _strokeThickness,
                     IsHitTestVisible = true
                 };
                 Canvas.SetLeft(ellipse, x);
                 Canvas.SetTop(ellipse, y);
                 return ellipse;
             }
-            case OverlayTool.Triangle:
+            case OverlayTool.Line:
             {
-                var poly = new Polygon
+                return new Line
                 {
+                    X1 = start.X,
+                    Y1 = start.Y,
+                    X2 = end.X,
+                    Y2 = end.Y,
                     Stroke = brush,
-                    StrokeThickness = 4,
-                    StrokeLineJoin = PenLineJoin.Round,
-                    IsHitTestVisible = true,
-                    Points = new PointCollection
-                    {
-                        new Point(x + w / 2, y),
-                        new Point(x + w, y + h),
-                        new Point(x, y + h)
-                    }
+                    StrokeThickness = _strokeThickness,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    IsHitTestVisible = true
                 };
-                return poly;
             }
             case OverlayTool.Arrow:
             {
@@ -273,7 +416,7 @@ public sealed class AnnotationOverlayWindow : Window
                     X2 = end.X,
                     Y2 = end.Y,
                     Stroke = brush,
-                    StrokeThickness = 4,
+                    StrokeThickness = _strokeThickness,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round
                 };
@@ -285,7 +428,7 @@ public sealed class AnnotationOverlayWindow : Window
                 if (len > 8)
                 {
                     double angle = Math.Atan2(dy, dx);
-                    double headLen = 18;
+                    double headLen = 14 + _strokeThickness * 1.4;
                     double headAngle = Math.PI / 6.0;
                     var p1 = new Point(
                         end.X - headLen * Math.Cos(angle - headAngle),
@@ -293,13 +436,11 @@ public sealed class AnnotationOverlayWindow : Window
                     var p2 = new Point(
                         end.X - headLen * Math.Cos(angle + headAngle),
                         end.Y - headLen * Math.Sin(angle + headAngle));
-
-                    var head = new Polygon
+                    group.Children.Add(new Polygon
                     {
                         Fill = brush,
                         Points = new PointCollection { end, p1, p2 }
-                    };
-                    group.Children.Add(head);
+                    });
                 }
                 return group;
             }
