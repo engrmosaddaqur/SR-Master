@@ -317,7 +317,7 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
     path: 'windows/SRMaster/Overlay/FloatingControlWindow.cs',
     platform: 'windows',
     language: 'csharp',
-    description: 'Vertical right-edge drawing toolbar and draggable red floating bubble excluded from capture via WDA_EXCLUDEFROMCAPTURE.',
+    description: 'Vertical right-edge drawing toolbar excluded from capture via WDA_EXCLUDEFROMCAPTURE.',
     content: windowsFloatingControlCs,
   },
   {

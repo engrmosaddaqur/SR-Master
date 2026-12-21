@@ -232,7 +232,6 @@
                                     <MenuItem Style="{StaticResource DarkMenuItem}" Header="Audio Only (WAV)" Click="StartAudioOnly_Click" />
                                     <MenuItem Style="{StaticResource DarkMenuItem}" Header="Clean Screenshot (PNG)" Click="Screenshot_Click" />
                                     <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Drawing Toolbar" Click="ToggleDrawTools_Click" />
-                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Show Floating Bubble" Click="ShowBubble_Click" />
                                     <Separator Background="#3A3A3D" Margin="4,3" />
                                     <MenuItem Style="{StaticResource DarkMenuItem}" Header="Open Videos Folder" Click="OpenFolder_Click" />
                                     <MenuItem Style="{StaticResource DarkMenuItem}" Header="Open Screenshots Folder" Click="OpenShotsFolder_Click" />

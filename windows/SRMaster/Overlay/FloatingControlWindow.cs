@@ -10,51 +10,28 @@ using System.Windows.Shapes;
 namespace SRMaster.Overlay;
 
 /// <summary>
-/// Manages the Windows floating recording controls matching the simple MiniTool-style layout:
-/// - Vertical right-edge drawing toolbar (×, Cursor, Pen, Highlighter, Rect, Circle, Arrow,
-///   Line, Text, Step 1-2-3, Board, Color, Thickness, Eraser, Undo, Clear)
-/// - Draggable floating red REC/Pause bubble + quick menu (Pause/Resume, Stop, Tools, Shot, Studio, Hide)
+/// Manages the Windows vertical right-edge drawing toolbar (×, Cursor, Pen, Highlighter,
+/// Rect, Circle, Arrow, Line, Text, Step 1-2-3, Board, Color, Thickness, Eraser, Undo, Clear).
 ///
-/// Bubble, Menu, and Vertical Toolbar ALL apply Win32 WDA_EXCLUDEFROMCAPTURE so they NEVER appear
+/// The Vertical Toolbar and Color Picker apply Win32 WDA_EXCLUDEFROMCAPTURE so they NEVER appear
 /// inside the recorded video or screenshots on Windows 10 2004+ / 11.
 /// Meanwhile, AnnotationOverlayWindow is NOT excluded, so all live markings DO show in the video!
 /// </summary>
 public sealed class FloatingControlController : IDisposable
 {
-    private readonly Action _onPauseResume;
-    private readonly Action _onStop;
-    private readonly Action _onScreenshot;
-    private readonly Action _onOpenStudio;
     private readonly Action<bool>? _onToolsVisibilityChanged;
 
-    private Window? _bubbleWindow;
-    private Window? _menuWindow;
     private Window? _toolbarWindow;
     private Window? _colorPopupWindow;
     private AnnotationOverlayWindow? _annotationWindow;
-
-    private Ellipse? _bubbleBg;
-    private FrameworkElement? _bubbleGlyph;
-    private TextBlock? _menuStatusText;
-    private TextBlock? _menuTimerText;
-    private Button? _menuPauseBtn;
-    private TextBlock? _menuPauseLabel;
 
     private readonly Dictionary<OverlayTool, Button> _toolButtons = new();
     private Button? _boardButton;
     private Border? _colorSwatchInner;
     private Button? _thicknessButton;
 
-    private bool _isRecording;
-    private bool _isPaused;
-    private bool _isMenuOpen;
     private bool _isToolsOpen;
     private bool _isColorPopupOpen;
-    private bool _isDraggingBubble;
-    private bool _bubbleDragMoved;
-    private Point _dragStartScreen;
-    private double _dragStartLeft;
-    private double _dragStartTop;
 
     private Color _activeColor = Color.FromRgb(0xFF, 0x3B, 0x4E);
     private OverlayTool _activeTool = OverlayTool.Pointer;
@@ -71,35 +48,11 @@ public sealed class FloatingControlController : IDisposable
         Color.FromRgb(0xFF, 0xFF, 0xFF)  // White
     };
 
-    public bool IsVisible => _bubbleWindow?.IsVisible == true;
     public bool IsToolsOpen => _isToolsOpen;
 
-    public FloatingControlController(
-        Action onPauseResume,
-        Action onStop,
-        Action onScreenshot,
-        Action onOpenStudio,
-        Action<bool>? onToolsVisibilityChanged = null)
+    public FloatingControlController(Action<bool>? onToolsVisibilityChanged = null)
     {
-        _onPauseResume = onPauseResume;
-        _onStop = onStop;
-        _onScreenshot = onScreenshot;
-        _onOpenStudio = onOpenStudio;
         _onToolsVisibilityChanged = onToolsVisibilityChanged;
-    }
-
-    public void ShowBubble()
-    {
-        if (_bubbleWindow == null) BuildBubbleWindow();
-        PositionBubbleNextToToolbar();
-        _bubbleWindow!.Show();
-        UpdateBubbleVisuals();
-    }
-
-    public void HideBubble()
-    {
-        HideMenu();
-        _bubbleWindow?.Hide();
     }
 
     public void ToggleTools()
@@ -110,10 +63,15 @@ public sealed class FloatingControlController : IDisposable
 
     public void OpenTools()
     {
-        HideMenu();
         if (_annotationWindow == null)
         {
             _annotationWindow = new AnnotationOverlayWindow();
+            _annotationWindow.ToolChanged += tool =>
+            {
+                _activeTool = tool;
+                UpdateToolButtonHighlights();
+            };
+            _annotationWindow.WhiteboardChanged += _ => UpdateToolButtonHighlights();
         }
         _annotationWindow.Show();
         _annotationWindow.SetColor(_activeColor);
@@ -147,39 +105,6 @@ public sealed class FloatingControlController : IDisposable
         _onToolsVisibilityChanged?.Invoke(false);
     }
 
-    public void UpdateRecordingState(bool isRecording, bool isPaused)
-    {
-        _isRecording = isRecording;
-        _isPaused = isPaused;
-        UpdateBubbleVisuals();
-
-        if (_menuStatusText != null)
-        {
-            _menuStatusText.Text = !isRecording ? "READY" : (isPaused ? "PAUSED" : "REC");
-            _menuStatusText.Foreground = new SolidColorBrush(
-                !isRecording ? Color.FromRgb(0x0E, 0xA5, 0xE9) :
-                isPaused ? Color.FromRgb(0xFA, 0xCC, 0x15) :
-                Color.FromRgb(0xE1, 0x36, 0x4A));
-        }
-        if (_menuPauseBtn != null)
-        {
-            _menuPauseBtn.IsEnabled = isRecording;
-            _menuPauseBtn.Opacity = isRecording ? 1.0 : 0.45;
-        }
-        if (_menuPauseLabel != null)
-        {
-            _menuPauseLabel.Text = isPaused ? "Resume" : "Pause";
-        }
-    }
-
-    public void UpdateTimer(TimeSpan elapsed)
-    {
-        if (_menuTimerText != null)
-        {
-            _menuTimerText.Text = elapsed.ToString(@"hh\:mm\:ss");
-        }
-    }
-
     public void ClearDrawingsAndHide()
     {
         HideColorPopup();
@@ -190,8 +115,6 @@ public sealed class FloatingControlController : IDisposable
         _annotationWindow?.SetTool(OverlayTool.Pointer);
         _annotationWindow?.Hide();
         _toolbarWindow?.Hide();
-        _bubbleWindow?.Hide();
-        HideMenu();
         _isToolsOpen = false;
         _onToolsVisibilityChanged?.Invoke(false);
     }
@@ -565,272 +488,6 @@ public sealed class FloatingControlController : IDisposable
         _colorPopupWindow = win;
     }
 
-    // ================ FLOATING RED REC BUBBLE & MENU ================
-
-    private void BuildBubbleWindow()
-    {
-        const double size = 50;
-        var win = new Window
-        {
-            Title = "SR Master Floating Record Button",
-            Width = size + 14,
-            Height = size + 14,
-            WindowStyle = WindowStyle.None,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-            Topmost = true,
-            ShowInTaskbar = false,
-            ResizeMode = ResizeMode.NoResize,
-            Cursor = Cursors.Hand,
-            Opacity = 0.94
-        };
-
-        var root = new Grid { Width = size + 14, Height = size + 14 };
-        var outer = new Border
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(size / 2),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 12, ShadowDepth = 2, Opacity = 0.5 }
-        };
-
-        var inner = new Grid();
-        _bubbleBg = new Ellipse
-        {
-            Fill = new SolidColorBrush(Color.FromRgb(0xE1, 0x36, 0x4A)),
-            Stroke = Brushes.White,
-            StrokeThickness = 2.5
-        };
-        inner.Children.Add(_bubbleBg);
-        _bubbleGlyph = BuildRecordGlyph();
-        inner.Children.Add(_bubbleGlyph);
-        outer.Child = inner;
-        root.Children.Add(outer);
-        win.Content = root;
-
-        win.SourceInitialized += (_, _) =>
-        {
-            NativeMethods.ConfigureFloatingToolWindow(win, noActivate: true);
-            NativeMethods.ExcludeFromCapture(win);
-        };
-
-        win.MouseLeftButtonDown += (_, e) =>
-        {
-            _isDraggingBubble = true;
-            _bubbleDragMoved = false;
-            _dragStartScreen = win.PointToScreen(e.GetPosition(win));
-            _dragStartLeft = win.Left;
-            _dragStartTop = win.Top;
-            win.CaptureMouse();
-        };
-
-        win.MouseMove += (_, e) =>
-        {
-            if (!_isDraggingBubble) return;
-            var cur = win.PointToScreen(e.GetPosition(win));
-            double dx = cur.X - _dragStartScreen.X;
-            double dy = cur.Y - _dragStartScreen.Y;
-            if (Math.Abs(dx) > 5 || Math.Abs(dy) > 5)
-            {
-                _bubbleDragMoved = true;
-                HideMenu();
-            }
-            var dpi = VisualTreeHelper.GetDpi(win);
-            win.Left = _dragStartLeft + dx / dpi.DpiScaleX;
-            win.Top = _dragStartTop + dy / dpi.DpiScaleY;
-        };
-
-        win.MouseLeftButtonUp += (_, _) =>
-        {
-            if (!_isDraggingBubble) return;
-            _isDraggingBubble = false;
-            win.ReleaseMouseCapture();
-            if (_bubbleDragMoved)
-                SnapBubbleToNearestEdge();
-            else
-                ToggleMenu();
-        };
-
-        _bubbleWindow = win;
-    }
-
-    private void PositionBubbleNextToToolbar()
-    {
-        if (_bubbleWindow == null) return;
-        var area = SystemParameters.WorkArea;
-        _bubbleWindow.Left = area.Right - _bubbleWindow.Width - 68;
-        _bubbleWindow.Top = area.Top + 18;
-    }
-
-    private void SnapBubbleToNearestEdge()
-    {
-        if (_bubbleWindow == null) return;
-        var area = SystemParameters.WorkArea;
-        double centerX = _bubbleWindow.Left + _bubbleWindow.Width / 2.0;
-        _bubbleWindow.Left = centerX < (area.Left + area.Width / 2.0)
-            ? area.Left + 10
-            : area.Right - _bubbleWindow.Width - 68;
-        _bubbleWindow.Top = Math.Clamp(_bubbleWindow.Top, area.Top + 12, area.Bottom - _bubbleWindow.Height - 12);
-    }
-
-    private void UpdateBubbleVisuals()
-    {
-        if (_bubbleBg == null) return;
-        var parent = (Grid)_bubbleBg.Parent;
-        if (_bubbleGlyph != null) parent.Children.Remove(_bubbleGlyph);
-
-        if (!_isRecording)
-        {
-            _bubbleBg.Fill = new SolidColorBrush(Color.FromRgb(0x0E, 0xA5, 0xE9));
-            _bubbleGlyph = BuildIdleGlyph();
-        }
-        else if (_isPaused)
-        {
-            _bubbleBg.Fill = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
-            _bubbleGlyph = BuildPauseGlyph();
-        }
-        else
-        {
-            _bubbleBg.Fill = new SolidColorBrush(Color.FromRgb(0xE1, 0x36, 0x4A));
-            _bubbleGlyph = BuildRecordGlyph();
-        }
-        parent.Children.Add(_bubbleGlyph);
-    }
-
-    private static FrameworkElement BuildRecordGlyph() => new Ellipse
-    {
-        Width = 16,
-        Height = 16,
-        Fill = Brushes.White,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center
-    };
-
-    private static FrameworkElement BuildPauseGlyph()
-    {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(new Rectangle { Width = 4.5, Height = 16, Fill = Brushes.White, RadiusX = 1.5, RadiusY = 1.5, Margin = new Thickness(0, 0, 4, 0) });
-        panel.Children.Add(new Rectangle { Width = 4.5, Height = 16, Fill = Brushes.White, RadiusX = 1.5, RadiusY = 1.5 });
-        return panel;
-    }
-
-    private static FrameworkElement BuildIdleGlyph()
-    {
-        var grid = new Grid { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        grid.Children.Add(new Ellipse { Stroke = Brushes.White, StrokeThickness = 2.2 });
-        grid.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x4E)) });
-        return grid;
-    }
-
-    private void ToggleMenu()
-    {
-        if (_isMenuOpen) HideMenu();
-        else ShowMenu();
-    }
-
-    private void ShowMenu()
-    {
-        if (_menuWindow == null) BuildMenuWindow();
-        if (_bubbleWindow == null) return;
-
-        var area = SystemParameters.WorkArea;
-        bool onRight = (_bubbleWindow.Left + _bubbleWindow.Width / 2.0) >= (area.Left + area.Width / 2.0);
-        double menuW = 190;
-        double left = onRight ? _bubbleWindow.Left - menuW - 6 : _bubbleWindow.Left + _bubbleWindow.Width + 6;
-        double top = Math.Clamp(_bubbleWindow.Top, area.Top + 12, area.Bottom - 260);
-
-        _menuWindow!.Left = left;
-        _menuWindow.Top = top;
-        UpdateRecordingState(_isRecording, _isPaused);
-        _menuWindow.Show();
-        _isMenuOpen = true;
-    }
-
-    private void HideMenu()
-    {
-        _isMenuOpen = false;
-        _menuWindow?.Hide();
-    }
-
-    private void BuildMenuWindow()
-    {
-        var win = new Window
-        {
-            Title = "SR Master Quick Controls",
-            Width = 190,
-            SizeToContent = SizeToContent.Height,
-            WindowStyle = WindowStyle.None,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-            Topmost = true,
-            ShowInTaskbar = false,
-            ResizeMode = ResizeMode.NoResize
-        };
-
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Color.FromArgb(0xF5, 0x1A, 0x1A, 0x1D)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x32, 0x32, 0x36)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(9),
-            Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 16, ShadowDepth = 3, Opacity = 0.55 }
-        };
-
-        var stack = new StackPanel();
-        var header = new DockPanel { Margin = new Thickness(4, 2, 4, 7) };
-        _menuStatusText = new TextBlock { Text = "REC", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0xE1, 0x36, 0x4A)), VerticalAlignment = VerticalAlignment.Center };
-        _menuTimerText = new TextBlock { Text = "00:00:00", FontSize = 12, FontFamily = new FontFamily("Consolas"), FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(_menuStatusText, Dock.Left);
-        header.Children.Add(_menuStatusText);
-        header.Children.Add(_menuTimerText);
-        stack.Children.Add(header);
-
-        stack.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0x30, 0x30, 0x34)), Margin = new Thickness(0, 0, 0, 5) });
-
-        (_menuPauseBtn, _menuPauseLabel) = MakeMenuBtn("Pause", Color.FromRgb(0xFA, 0xCC, 0x15), () => { HideMenu(); _onPauseResume(); });
-        stack.Children.Add(_menuPauseBtn);
-        stack.Children.Add(MakeMenuBtn("Stop & Save", Color.FromRgb(0xE1, 0x36, 0x4A), () => { HideMenu(); _onStop(); }).Btn);
-        stack.Children.Add(MakeMenuBtn("Draw Tools", Color.FromRgb(0x0E, 0xA5, 0xE9), ToggleTools).Btn);
-        stack.Children.Add(MakeMenuBtn("Screenshot", Color.FromRgb(0x00, 0xC9, 0xA7), () => { HideMenu(); _onScreenshot(); }).Btn);
-        stack.Children.Add(MakeMenuBtn("Open Studio", Color.FromRgb(0xA3, 0xAA, 0xB5), () => { HideMenu(); _onOpenStudio(); }).Btn);
-        stack.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0x30, 0x30, 0x34)), Margin = new Thickness(0, 4, 0, 4) });
-        stack.Children.Add(MakeMenuBtn("Hide Bubble", Color.FromRgb(0x74, 0x7D, 0x8C), HideBubble).Btn);
-
-        card.Child = stack;
-        win.Content = card;
-
-        win.SourceInitialized += (_, _) =>
-        {
-            NativeMethods.ConfigureFloatingToolWindow(win, noActivate: true);
-            NativeMethods.ExcludeFromCapture(win);
-        };
-
-        _menuWindow = win;
-    }
-
-    private static (Button Btn, TextBlock Label) MakeMenuBtn(string text, Color dotColor, Action onClick)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(dotColor), Margin = new Thickness(2, 0, 9, 0) });
-        var label = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
-        row.Children.Add(label);
-
-        var btn = new Button
-        {
-            Content = row,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(9, 7, 9, 7),
-            Margin = new Thickness(0, 1, 0, 1),
-            Cursor = Cursors.Hand,
-            Template = BuildFlatBtnTemplate(Colors.Transparent, Color.FromRgb(0x2E, 0x2E, 0x33), Color.FromRgb(0x3A, 0x3A, 0x40), 7)
-        };
-        btn.Click += (_, _) => onClick();
-        return (btn, label);
-    }
-
     private static ControlTemplate BuildFlatBtnTemplate(Color normal, Color hover, Color pressed, double radius)
     {
         var template = new ControlTemplate(typeof(Button));
@@ -859,14 +516,10 @@ public sealed class FloatingControlController : IDisposable
     public void Dispose()
     {
         try { _colorPopupWindow?.Close(); } catch { }
-        try { _menuWindow?.Close(); } catch { }
         try { _toolbarWindow?.Close(); } catch { }
         try { _annotationWindow?.Close(); } catch { }
-        try { _bubbleWindow?.Close(); } catch { }
         _colorPopupWindow = null;
-        _menuWindow = null;
         _toolbarWindow = null;
         _annotationWindow = null;
-        _bubbleWindow = null;
     }
 }

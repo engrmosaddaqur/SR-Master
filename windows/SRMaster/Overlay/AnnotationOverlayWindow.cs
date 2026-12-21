@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -44,6 +45,13 @@ public sealed class AnnotationOverlayWindow : Window
     private FrameworkElement? _activeShape;
     private TextBox? _activeTextBox;
 
+    private const int EscHotkeyId = 0x5352; // "SR"
+    private HwndSource? _hwndSource;
+    private bool _escHotkeyRegistered;
+
+    public event Action<OverlayTool>? ToolChanged;
+    public event Action<bool>? WhiteboardChanged;
+
     public bool HasDrawings => _elements.Count > 0;
     public OverlayTool CurrentTool => _tool;
     public bool IsWhiteboardActive => _whiteboardActive;
@@ -59,6 +67,7 @@ public sealed class AnnotationOverlayWindow : Window
         Topmost = true;
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
+        Focusable = true;
         Left = SystemParameters.VirtualScreenLeft;
         Top = SystemParameters.VirtualScreenTop;
         Width = SystemParameters.VirtualScreenWidth;
@@ -68,17 +77,40 @@ public sealed class AnnotationOverlayWindow : Window
         _canvas = new Canvas
         {
             Background = Brushes.Transparent,
-            IsHitTestVisible = true
+            IsHitTestVisible = true,
+            Focusable = true
         };
         Content = _canvas;
 
         SourceInitialized += (_, _) =>
         {
-            // Keep focus enabled when typing text annotations
+            // Keep focus enabled when typing text annotations or pressing ESC
             NativeMethods.ConfigureFloatingToolWindow(this, noActivate: false);
             // Intentionally do NOT call ExcludeFromCapture(this) so live markings
             // ARE visible inside the recorded video!
+            var hwnd = new WindowInteropHelper(this).Handle;
+            _hwndSource = HwndSource.FromHwnd(hwnd);
+            _hwndSource?.AddHook(WndProc);
             ApplyToolInteractivity();
+        };
+
+        IsVisibleChanged += (_, _) => UpdateEscapeHotkey();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (HandleEscapeKey())
+                    e.Handled = true;
+            }
+        };
+        Closed += (_, _) =>
+        {
+            UnregisterEscapeHotkey();
+            if (_hwndSource != null)
+            {
+                _hwndSource.RemoveHook(WndProc);
+                _hwndSource = null;
+            }
         };
 
         _canvas.MouseLeftButtonDown += OnCanvasMouseDown;
@@ -157,11 +189,113 @@ public sealed class AnnotationOverlayWindow : Window
                 : _tool == OverlayTool.Text
                     ? Cursors.IBeam
                     : Cursors.Cross;
+
+        UpdateEscapeHotkey();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == EscHotkeyId)
+        {
+            if (HandleEscapeKey())
+                handled = true;
+        }
+        return IntPtr.Zero;
+    }
+
+    private void UpdateEscapeHotkey()
+    {
+        bool shouldRegister = IsVisible && (_tool != OverlayTool.Pointer || _whiteboardActive);
+        if (shouldRegister)
+            RegisterEscapeHotkey();
+        else
+            UnregisterEscapeHotkey();
+    }
+
+    private void RegisterEscapeHotkey()
+    {
+        if (_escHotkeyRegistered) return;
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            _escHotkeyRegistered = NativeMethods.RegisterHotKey(
+                hwnd,
+                EscHotkeyId,
+                NativeMethods.MOD_NOREPEAT,
+                NativeMethods.VK_ESCAPE);
+        }
+        catch { }
+    }
+
+    private void UnregisterEscapeHotkey()
+    {
+        if (!_escHotkeyRegistered) return;
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                NativeMethods.UnregisterHotKey(hwnd, EscHotkeyId);
+        }
+        catch { }
+        _escHotkeyRegistered = false;
+    }
+
+    private void CancelActiveTextBox()
+    {
+        if (_activeTextBox == null) return;
+        var tb = _activeTextBox;
+        _activeTextBox = null;
+        _canvas.Children.Remove(tb);
+    }
+
+    private void CancelActiveStroke()
+    {
+        if (!_isDrawing) return;
+        _isDrawing = false;
+        if (_canvas.IsMouseCaptured)
+            _canvas.ReleaseMouseCapture();
+        if (_activeShape != null)
+        {
+            _canvas.Children.Remove(_activeShape);
+            _activeShape = null;
+        }
+        _activePolyline = null;
+    }
+
+    private bool HandleEscapeKey()
+    {
+        if (_activeTextBox != null)
+        {
+            CancelActiveTextBox();
+            return true;
+        }
+        if (_isDrawing)
+        {
+            CancelActiveStroke();
+            return true;
+        }
+        if (_tool != OverlayTool.Pointer)
+        {
+            _tool = OverlayTool.Pointer;
+            ApplyToolInteractivity();
+            ToolChanged?.Invoke(_tool);
+            return true;
+        }
+        if (_whiteboardActive)
+        {
+            _whiteboardActive = false;
+            ApplyToolInteractivity();
+            WhiteboardChanged?.Invoke(false);
+            return true;
+        }
+        return false;
     }
 
     private void OnCanvasMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_tool == OverlayTool.Pointer) return;
+        Focus();
         var pt = e.GetPosition(_canvas);
 
         if (_tool == OverlayTool.Text)
@@ -272,10 +406,14 @@ public sealed class AnnotationOverlayWindow : Window
         Canvas.SetTop(tb, pt.Y - 14);
         tb.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter || e.Key == Key.Escape)
+            if (e.Key == Key.Enter)
             {
-                if (e.Key == Key.Escape) tb.Text = "";
                 CommitActiveTextBox();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                CancelActiveTextBox();
                 e.Handled = true;
             }
         };

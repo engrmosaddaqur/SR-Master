@@ -58,10 +58,6 @@ public partial class MainWindow : Window
         LoadSettings();
 
         _floating = new FloatingControlController(
-            onPauseResume: () => Dispatcher.Invoke(TogglePauseResume),
-            onStop: () => Dispatcher.Invoke(StopRecording),
-            onScreenshot: () => Dispatcher.Invoke(CaptureCleanScreenshot),
-            onOpenStudio: () => Dispatcher.Invoke(RestoreMainBar),
             onToolsVisibilityChanged: open => Dispatcher.Invoke(() => UpdateDrawCardVisual(open)));
 
         _engine.TimerTick += elapsed =>
@@ -72,7 +68,6 @@ public partial class MainWindow : Window
                 var ts = elapsed.ToString(@"hh\:mm\:ss");
                 TimerText.Text = ts;
                 StatusTagText.Text = (_engine.IsPaused ? "PAUSED " : "REC ") + ts;
-                _floating.UpdateTimer(elapsed);
             });
         };
         _engine.StatusChanged += status =>
@@ -214,11 +209,6 @@ public partial class MainWindow : Window
         _floating.ToggleTools();
     }
 
-    private void ShowBubble_Click(object sender, RoutedEventArgs e)
-    {
-        _floating.ShowBubble();
-    }
-
     private void UpdateDrawCardVisual(bool open)
     {
         DrawCardBtn.BorderBrush = open
@@ -310,7 +300,6 @@ public partial class MainWindow : Window
                 await Task.Delay(220);
             }
 
-            _floating.ShowBubble();
             if (_settings.AutoShowTools)
                 _floating.OpenTools();
 
@@ -354,19 +343,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void TogglePauseResume()
-    {
-        if (!_engine.IsRecording) return;
-        if (_engine.IsPaused) _engine.Resume();
-        else _engine.Pause();
-        UpdateRecordingUi();
-    }
-
     private void StopRecording()
     {
         if (!_engine.IsRecording) return;
         var saved = _engine.Stop();
-        _floating.HideBubble();
         StatusTagText.Text = saved != null ? $"Saved {Path.GetFileName(saved)}" : "";
         UpdateRecordingUi();
         RestoreMainBar();
@@ -379,7 +359,6 @@ public partial class MainWindow : Window
         RecBtnLabel.Text = rec ? "STOP" : "REC";
         RecBtn.Background = (Brush)new BrushConverter().ConvertFromString(rec ? "#F59E0B" : "#E1364A")!;
         TimerText.Visibility = rec ? Visibility.Visible : Visibility.Collapsed;
-        _floating.UpdateRecordingState(rec, _engine.IsPaused);
     }
 
     // ================ SCREENSHOT & FOLDERS ================
