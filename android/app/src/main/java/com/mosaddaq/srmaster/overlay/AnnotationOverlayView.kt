@@ -58,6 +58,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
         }
 
     var onMarkingsChanged: ((Boolean) -> Unit)? = null
+    var onUserInteraction: (() -> Unit)? = null
 
     private val strokes = mutableListOf<DrawnStroke>()
     private var activeStroke: DrawnStroke? = null
@@ -90,6 +91,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                onUserInteraction?.invoke()
                 if (currentTool == OverlayTool.ERASER) {
                     eraseNear(x, y)
                     return true
@@ -108,7 +110,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
                     invalidate()
                     return true
                 }
-                val width = if (currentTool == OverlayTool.HIGHLIGHT) max(24f, baseStrokeWidth * 3.4f) else baseStrokeWidth
+                val width = if (currentTool == OverlayTool.HIGHLIGHT) max(14f, baseStrokeWidth * 2.2f) else baseStrokeWidth
                 activeStroke = DrawnStroke(
                     tool = currentTool,
                     color = currentColor,
@@ -120,6 +122,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                onUserInteraction?.invoke()
                 if (currentTool == OverlayTool.ERASER) {
                     eraseNear(x, y)
                     return true
@@ -142,6 +145,7 @@ class AnnotationOverlayView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP -> {
+                onUserInteraction?.invoke()
                 val s = activeStroke
                 if (s != null) {
                     val isShape = s.tool == OverlayTool.RECT ||

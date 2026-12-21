@@ -53,6 +53,7 @@ public sealed class AnnotationOverlayWindow : Window
     public event Action<OverlayTool>? ToolChanged;
     public event Action<bool>? WhiteboardChanged;
     public event Action<bool>? DrawingsChanged;
+    public event Action? UserInteracted;
 
     public bool HasDrawings => _elements.Count > 0;
     public OverlayTool CurrentTool => _tool;
@@ -315,6 +316,7 @@ public sealed class AnnotationOverlayWindow : Window
     private void OnCanvasMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (_tool == OverlayTool.Pointer) return;
+        UserInteracted?.Invoke();
         Focus();
         var pt = e.GetPosition(_canvas);
 
@@ -355,7 +357,7 @@ public sealed class AnnotationOverlayWindow : Window
             var poly = new Polyline
             {
                 Stroke = new SolidColorBrush(strokeColor),
-                StrokeThickness = isHighlight ? Math.Max(12.0, _strokeThickness * 3.6) : _strokeThickness,
+                StrokeThickness = isHighlight ? Math.Max(10.0, _strokeThickness * 2.2) : _strokeThickness,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
@@ -377,6 +379,7 @@ public sealed class AnnotationOverlayWindow : Window
     private void OnCanvasMouseMove(object sender, MouseEventArgs e)
     {
         if (!_isDrawing || _tool == OverlayTool.Pointer) return;
+        UserInteracted?.Invoke();
         var pt = e.GetPosition(_canvas);
 
         if (_tool == OverlayTool.Eraser)
@@ -486,6 +489,7 @@ public sealed class AnnotationOverlayWindow : Window
                 e.Handled = true;
             }
         };
+        tb.TextChanged += (_, _) => UserInteracted?.Invoke();
         tb.LostFocus += (_, _) => CommitActiveTextBox();
 
         _activeTextBox = tb;

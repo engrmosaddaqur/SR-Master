@@ -83,6 +83,8 @@ class MainActivity : AppCompatActivity() {
     private var pausePillIcon: ImageView? = null
     private var pausePillText: TextView? = null
 
+    private var screenCardLayout: LinearLayout? = null
+    private var screenCardTitle: TextView? = null
     private var screenCardSub: TextView? = null
     private var micCardLayout: LinearLayout? = null
     private var micCardIcon: ImageView? = null
@@ -140,6 +142,7 @@ class MainActivity : AppCompatActivity() {
                     putExtra(ScreenRecordService.EXTRA_FPS, getFps())
                     putExtra(ScreenRecordService.EXTRA_BITRATE, computeBitrate())
                     putExtra(ScreenRecordService.EXTRA_MIC, isMicEnabled() && hasPermission(Manifest.permission.RECORD_AUDIO))
+                    putExtra(ScreenRecordService.EXTRA_REGION_MODE, getRegionMode())
                 }
                 ContextCompat.startForegroundService(this, intent)
                 moveTaskToBack(true)
@@ -365,11 +368,13 @@ class MainActivity : AppCompatActivity() {
     private fun buildScreenCard(): LinearLayout {
         val card = makeToggleCard(
             iconRes = R.drawable.ic_nav_record,
-            title = "Full Screen",
+            title = if (getRegionMode() == "workarea") "No Taskbar" else "Full Screen",
             subtitle = "${getResolutionLabel()} · ${getFps()} FPS",
             iconTint = textPrimary,
-            onClick = { showQuickQualityDialog() }
+            onClick = { showRegionAndQualityDialog() }
         )
+        screenCardLayout = card
+        screenCardTitle = card.findViewWithTag("title")
         screenCardSub = card.findViewWithTag("sub")
         return card
     }
@@ -590,7 +595,14 @@ class MainActivity : AppCompatActivity() {
         val micOn = isMicEnabled()
         val overlayGranted = Settings.canDrawOverlays(this)
 
+        val noTaskbar = getRegionMode() == "workarea"
+        screenCardTitle?.text = if (noTaskbar) "No Taskbar" else "Full Screen"
         screenCardSub?.text = "${getResolutionLabel()} · ${getFps()} FPS"
+        screenCardLayout?.background = roundedCardBg(
+            cardActiveColor,
+            Color.parseColor("#2563EB"),
+            16
+        )
 
         micCardSub?.text = if (micOn) "ON" else "OFF"
         micCardSub?.setTextColor(if (micOn) accentBlue else textMuted)
@@ -759,12 +771,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- Compact Dark Dialogs ----
+    private fun showRegionAndQualityDialog() {
+        val options = arrayOf(
+            "Full Screen (Blue boundary)",
+            "Full Screen without Taskbar (Blue boundary)",
+            "HD Resolution & FPS..."
+        )
+        showDarkChoiceDialog("Recording Region", options) { idx ->
+            when (idx) {
+                0 -> {
+                    prefs.edit().putString("region_mode", "fullscreen").apply()
+                    refreshDynamicState()
+                }
+                1 -> {
+                    prefs.edit().putString("region_mode", "workarea").apply()
+                    refreshDynamicState()
+                }
+                else -> showQuickQualityDialog()
+            }
+        }
+    }
+
     private fun showQuickQualityDialog() {
         val options = arrayOf(
-            "720p · 30 FPS",
-            "1080p · 30 FPS",
-            "1440p · 30 FPS",
-            "1080p · 60 FPS"
+            "720p HD · 30 FPS (Smallest)",
+            "1080p Full HD · 30 FPS (Recommended)",
+            "1440p QHD · 30 FPS",
+            "1080p Full HD · 60 FPS"
         )
         val presets = listOf(
             "720p" to 30,
@@ -788,6 +821,15 @@ class MainActivity : AppCompatActivity() {
 
         container.addView(dialogTitle("Settings"))
 
+        val regionOptions = listOf("Full Screen", "No Taskbar")
+        val activeRegionLabel = if (getRegionMode() == "workarea") "No Taskbar" else "Full Screen"
+        container.addView(settingLabel("Recording Region (Blue Boundary)"))
+        container.addView(buildChipRow(regionOptions, activeRegionLabel) { picked ->
+            val mode = if (picked == "No Taskbar") "workarea" else "fullscreen"
+            prefs.edit().putString("region_mode", mode).apply()
+            refreshDynamicState()
+        })
+
         val resOptions = listOf("720p", "1080p", "1440p", "4K")
         container.addView(settingLabel("Resolution"))
         container.addView(buildChipRow(resOptions, getResolutionLabel()) { picked ->
@@ -802,9 +844,9 @@ class MainActivity : AppCompatActivity() {
             refreshDynamicState()
         })
 
-        val qualityOptions = listOf("Med", "High", "Ultra")
-        container.addView(settingLabel("Video Quality"))
-        container.addView(buildChipRow(qualityOptions, getQuality()) { picked ->
+        val qualityOptions = listOf("Small", "HD Eco", "Ultra")
+        container.addView(settingLabel("HD Video Quality / Size"))
+        container.addView(buildChipRow(qualityOptions, getQualityLabel()) { picked ->
             prefs.edit().putString("quality", picked).apply()
         })
 
@@ -1223,9 +1265,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- Preferences & Sizing Helpers ----
+    private fun getRegionMode(): String = prefs.getString("region_mode", "fullscreen") ?: "fullscreen"
     private fun getResolutionLabel(): String = prefs.getString("resolution", "1080p") ?: "1080p"
     private fun getFps(): Int = prefs.getInt("fps", 30)
-    private fun getQuality(): String = prefs.getString("quality", "High") ?: "High"
+    private fun getQualityLabel(): String = when (prefs.getString("quality", "HD Eco")) {
+        "Med", "Small" -> "Small"
+        "Ultra" -> "Ultra"
+        else -> "HD Eco"
+    }
     private fun getCountdown(): Int = prefs.getInt("countdown", 3)
     private fun isMicEnabled(): Boolean = prefs.getBoolean("mic", true)
 
@@ -1250,16 +1297,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun computeBitrate(): Int {
-        // Screen content compresses efficiently; HEVC devices get an extra ~42% reduction in ScreenRecordService
+        // Screen-tuned HD bitrates (HEVC hardware devices get an extra ~50% reduction in ScreenRecordService)
         val base = when (getResolutionLabel()) {
-            "720p" -> 2_200_000
-            "1440p" -> 6_500_000
-            "4K" -> 11_000_000
-            else -> 4_000_000
+            "720p" -> 1_600_000
+            "1440p" -> 4_600_000
+            "4K" -> 8_000_000
+            else -> 2_800_000
         }
-        val qualityMult = when (getQuality()) {
-            "Med", "Small" -> 0.65f
-            "Ultra" -> 1.45f
+        val qualityMult = when (getQualityLabel()) {
+            "Small" -> 0.65f
+            "Ultra" -> 1.55f
             else -> 1.0f
         }
         val fps = getFps()
@@ -1269,7 +1316,7 @@ class MainActivity : AppCompatActivity() {
             fps <= 30 -> 1.0f
             else -> 1.35f
         }
-        return (base * qualityMult * fpsMult).toInt().coerceAtLeast(900_000)
+        return (base * qualityMult * fpsMult).toInt().coerceAtLeast(750_000)
     }
 
     private fun ensureEven(v: Int): Int = if (v % 2 == 0) v.coerceAtLeast(2) else (v - 1).coerceAtLeast(2)

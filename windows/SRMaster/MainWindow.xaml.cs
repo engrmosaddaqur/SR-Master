@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using SRMaster.Capture;
 using SRMaster.Overlay;
@@ -24,7 +25,9 @@ public sealed class AppSettings
     public bool AutoMinimize { get; set; } = true;
     public bool AutoShowTools { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = false;
+    public bool RunAtStartup { get; set; } = true;
     public string Quality { get; set; } = "balanced";
+    public string RegionMode { get; set; } = "fullscreen";
 }
 
 internal sealed record MediaEntry(string FullPath, string Name, string Category, long SizeBytes, DateTime Modified);
@@ -33,13 +36,18 @@ public partial class MainWindow : Window
 {
     private readonly GraphicsCaptureEngine _engine = new();
     private readonly FloatingControlController _floating;
+    private readonly RecordingBoundaryWindow _boundary = new();
+    private readonly TrayManager _tray;
     private readonly string _settingsPath;
+    private readonly bool _startedInTray;
 
     private AppSettings _settings = new();
     private Rect? _selectedRegion;
     private bool _videoListOpen;
     private bool _settingsOpen;
     private bool _isStarting;
+    private bool _allowRealExit;
+    private string _lastTimerText = "00:00";
 
     private static readonly Geometry SpeakerOnGeo = Geometry.Parse(
         "M4,9 L8,9 L13,5 L13,19 L8,15 L4,15 Z M16.5,8.5 C18,10 18,14 16.5,15.5 M19,6 C21.5,9 21.5,15 19,18");
@@ -52,17 +60,34 @@ public partial class MainWindow : Window
     private static readonly Geometry PauseGeo = Geometry.Parse("M8,6 L8,18 M16,6 L16,18");
     private static readonly Geometry PlayGeo = Geometry.Parse("M8,5 L19,12 L8,19 Z");
 
-    public MainWindow()
+    public MainWindow() : this(startInTray: false) { }
+
+    public MainWindow(bool startInTray)
     {
         InitializeComponent();
+        _startedInTray = startInTray;
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SRMaster");
         Directory.CreateDirectory(appData);
         _settingsPath = Path.Combine(appData, "settings.json");
         LoadSettings();
 
+        // Sync per-user Windows Startup registry entry so SR Master stays in System Tray after login
+        StartupManager.SetEnabled(_settings.RunAtStartup);
+
         _floating = new FloatingControlController(
             onToolsVisibilityChanged: open => Dispatcher.Invoke(() => UpdateDrawCardVisual(open)));
+
+        _tray = new TrayManager(
+            onOpen: () => Dispatcher.BeginInvoke(RestoreFromTray),
+            onToggleRecord: () => Dispatcher.BeginInvoke(() => RecBtn_Click(this, new RoutedEventArgs())),
+            onTogglePause: () => Dispatcher.BeginInvoke(() => PauseBtn_Click(this, new RoutedEventArgs())),
+            onScreenshot: () => Dispatcher.BeginInvoke(CaptureCleanScreenshot),
+            onToggleTools: () => Dispatcher.BeginInvoke(() => _floating.ToggleTools()),
+            onOpenVideos: () => Dispatcher.BeginInvoke(() => OpenFolder_Click(this, new RoutedEventArgs())),
+            onOpenShots: () => Dispatcher.BeginInvoke(() => OpenShotsFolder_Click(this, new RoutedEventArgs())),
+            onToggleStartup: () => Dispatcher.BeginInvoke(ToggleStartupInternal),
+            onExit: () => Dispatcher.BeginInvoke(ForceExitApp));
 
         _engine.TimerTick += elapsed =>
         {
@@ -72,9 +97,11 @@ public partial class MainWindow : Window
                 var ts = elapsed.TotalHours >= 1
                     ? elapsed.ToString(@"h\:mm\:ss")
                     : elapsed.ToString(@"mm\:ss");
+                _lastTimerText = ts;
                 TimerText.Text = ts;
                 TimerText.Foreground = (Brush)new BrushConverter().ConvertFromString(_engine.IsPaused ? "#F59E0B" : "#0EA5E9")!;
                 Title = _engine.IsPaused ? $"SR Master · PAUSED {ts}" : $"SR Master · REC {ts}";
+                _tray.UpdateState(_engine.IsRecording, _engine.IsPaused, _settings.RunAtStartup, ts);
             });
         };
         _engine.StatusChanged += status =>
@@ -83,13 +110,19 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() =>
             {
                 if (!_engine.IsRecording)
+                {
+                    _boundary.HideBoundary();
+                    _lastTimerText = "00:00";
                     Title = status == "Saved" ? "SR Master · Saved" : status.StartsWith("Error:") ? $"SR Master · {status}" : "SR Master";
+                }
                 UpdateRecordingUi();
+                _tray.UpdateState(_engine.IsRecording, _engine.IsPaused, _settings.RunAtStartup, _lastTimerText);
             });
         };
 
         SyncAllUi();
         RefreshVideoList();
+        _tray.UpdateState(false, false, _settings.RunAtStartup);
 
         SourceInitialized += (_, _) =>
         {
@@ -99,15 +132,59 @@ public partial class MainWindow : Window
 
         Loaded += (_, _) =>
         {
-            if (_settings.AutoShowTools)
+            if (!_startedInTray && _settings.AutoShowTools)
                 _floating.OpenTools();
         };
 
-        Closed += (_, _) =>
+        Closing += (_, e) =>
         {
+            if (!_allowRealExit)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            _tray.Dispose();
+            _boundary.Close();
             _floating.Dispose();
             _engine.Dispose();
         };
+    }
+
+    public void EnsureHandleInitializedForTray()
+    {
+        try
+        {
+            new WindowInteropHelper(this).EnsureHandle();
+            NativeMethods.ExcludeFromCapture(this);
+        }
+        catch { }
+    }
+
+    public void HideToTray()
+    {
+        Hide();
+        _tray.ShowHiddenNoticeOnce();
+    }
+
+    public void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    public void ForceExitApp()
+    {
+        if (_allowRealExit) return;
+        _allowRealExit = true;
+        try { _tray.Dispose(); } catch { }
+        try { _boundary.Close(); } catch { }
+        try { _floating.Dispose(); } catch { }
+        try { _engine.Dispose(); } catch { }
+        try { Close(); } catch { }
+        Application.Current.Shutdown();
     }
 
     private void LoadSettings()
@@ -128,6 +205,10 @@ public partial class MainWindow : Window
             _settings.FrameRate = 30;
         if (_settings.Quality is not ("small" or "balanced" or "high"))
             _settings.Quality = "balanced";
+        if (_settings.RegionMode is not ("fullscreen" or "workarea" or "custom"))
+            _settings.RegionMode = "fullscreen";
+        if (_settings.RegionMode == "custom")
+            _settings.RegionMode = "fullscreen";
     }
 
     private void SaveSettings()
@@ -158,7 +239,11 @@ public partial class MainWindow : Window
         SyncAllUi();
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => HideToTray();
+
+    private void HideToTray_Click(object sender, RoutedEventArgs e) => HideToTray();
+
+    private void ExitApp_Click(object sender, RoutedEventArgs e) => ForceExitApp();
 
     private void MenuBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -191,12 +276,24 @@ public partial class MainWindow : Window
     private void ModeFullScreen_Click(object sender, RoutedEventArgs e)
     {
         _selectedRegion = null;
-        ModeCardBtn.ToolTip = "Full Screen (click to choose Region)";
-        ModeCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString("#34343A")!;
+        _settings.RegionMode = "fullscreen";
+        SaveSettings();
+        SyncRegionUi();
+        _boundary.FlashPreview(ResolveActiveCaptureBounds());
+    }
+
+    private void ModeNoTaskbar_Click(object sender, RoutedEventArgs e)
+    {
+        _selectedRegion = null;
+        _settings.RegionMode = "workarea";
+        SaveSettings();
+        SyncRegionUi();
+        _boundary.FlashPreview(ResolveActiveCaptureBounds());
     }
 
     private void ModeSelectRegion_Click(object sender, RoutedEventArgs e)
     {
+        _boundary.HideBoundary();
         Hide();
         var selector = new RegionSelectorWindow();
         bool? ok = selector.ShowDialog();
@@ -206,9 +303,47 @@ public partial class MainWindow : Window
         if (ok == true && selector.SelectedPhysicalBounds.HasValue)
         {
             _selectedRegion = selector.SelectedPhysicalBounds.Value;
-            ModeCardBtn.ToolTip = $"Region: {(int)_selectedRegion.Value.Width}×{(int)_selectedRegion.Value.Height}";
-            ModeCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString("#0EA5E9")!;
+            _settings.RegionMode = "custom";
+            SyncRegionUi();
+            _boundary.FlashPreview(ResolveActiveCaptureBounds());
         }
+    }
+
+    private System.Drawing.Rectangle ResolveActiveCaptureBounds()
+    {
+        if (_settings.RegionMode == "custom" && _selectedRegion.HasValue)
+        {
+            var r = _selectedRegion.Value;
+            return new System.Drawing.Rectangle(
+                (int)r.Left,
+                (int)r.Top,
+                Math.Max(16, (int)r.Width),
+                Math.Max(16, (int)r.Height));
+        }
+
+        var screen = System.Windows.Forms.Screen.PrimaryScreen;
+        if (screen != null)
+            return _settings.RegionMode == "workarea" ? screen.WorkingArea : screen.Bounds;
+
+        return new System.Drawing.Rectangle(0, 0, 1920, 1080);
+    }
+
+    private void SyncRegionUi()
+    {
+        bool isFull = _settings.RegionMode == "fullscreen";
+        bool isNoBar = _settings.RegionMode == "workarea";
+        bool isCustom = _settings.RegionMode == "custom" && _selectedRegion.HasValue;
+
+        ModeFullScreenItem.Header = (isFull ? "✓  " : "    ") + "Full Screen";
+        ModeNoTaskbarItem.Header = (isNoBar ? "✓  " : "    ") + "Full Screen without Taskbar";
+        ModeRegionItem.Header = (isCustom ? "✓  " : "    ") + "Select Region...";
+
+        ModeCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString("#2563EB")!;
+        ModeCardBtn.ToolTip = isNoBar
+            ? "Region: Full Screen without Taskbar"
+            : isCustom
+                ? $"Region: {(int)_selectedRegion!.Value.Width}×{(int)_selectedRegion.Value.Height}"
+                : "Region: Full Screen";
     }
 
     private void ToggleSysAudio_Click(object sender, RoutedEventArgs e)
@@ -258,6 +393,7 @@ public partial class MainWindow : Window
         MicCardBtn.BorderBrush = _settings.CaptureMic ? accentBorder : idleBorder;
         MicCardBtn.ToolTip = _settings.CaptureMic ? "Microphone: ON" : "Microphone: OFF";
 
+        SyncRegionUi();
         UpdateDrawCardVisual(_floating.IsToolsOpen);
 
         ApplyChip(Res720Btn, _settings.ResolutionHeight == 720, "720P");
@@ -275,6 +411,8 @@ public partial class MainWindow : Window
         ApplyChip(OptCursorBtn, _settings.ShowCursor, $"Cursor: {(_settings.ShowCursor ? "ON" : "OFF")}");
         ApplyChip(OptAutoMinBtn, _settings.AutoMinimize, $"Auto-Hide: {(_settings.AutoMinimize ? "ON" : "OFF")}");
         ApplyChip(OptAutoToolsBtn, _settings.AutoShowTools, $"Show Bar: {(_settings.AutoShowTools ? "ON" : "OFF")}");
+        ApplyChip(OptStartupBtn, _settings.RunAtStartup, $"Startup: {(_settings.RunAtStartup ? "ON" : "OFF")}");
+        _tray.UpdateState(_engine.IsRecording, _engine.IsPaused, _settings.RunAtStartup, _lastTimerText);
     }
 
     private static void ApplyChip(Button btn, bool active, string label)
@@ -306,12 +444,27 @@ public partial class MainWindow : Window
                 _ => (1920, 1080)
             };
 
-            int targetBitrate = _settings.Quality switch
+            int baseBps = _settings.ResolutionHeight switch
             {
-                "small" => 1_800_000,
-                "high" => 8_000_000,
-                _ => 4_000_000
+                720 => 1_800_000,
+                1440 => 4_800_000,
+                _ => 3_000_000
             };
+            double qMult = _settings.Quality switch
+            {
+                "small" => 0.58,
+                "high" => 1.75,
+                _ => 1.0
+            };
+            double fpsMult = _settings.FrameRate switch
+            {
+                <= 15 => 0.65,
+                <= 24 => 0.85,
+                _ => 1.0
+            };
+            int targetBitrate = Math.Max(900_000, (int)Math.Round(baseBps * qMult * fpsMult));
+
+            var captureBounds = ResolveActiveCaptureBounds();
 
             var options = new RecordingOptions(
                 Width: w,
@@ -323,10 +476,10 @@ public partial class MainWindow : Window
                 CaptureMicrophone: _settings.CaptureMic,
                 MicDeviceName: null,
                 ShowCursor: _settings.ShowCursor,
-                RegionLeft: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Left : null,
-                RegionTop: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Top : null,
-                RegionWidth: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Width : null,
-                RegionHeight: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Height : null);
+                RegionLeft: captureBounds.Left,
+                RegionTop: captureBounds.Top,
+                RegionWidth: captureBounds.Width,
+                RegionHeight: captureBounds.Height);
 
             TimerText.Text = "00:00";
 
@@ -336,6 +489,9 @@ public partial class MainWindow : Window
                 await Task.Delay(220);
             }
 
+            // Show blue recording boundary around Full Screen, Full Screen without Taskbar, or Custom Region
+            _boundary.ShowForRecording(captureBounds);
+
             if (_settings.AutoShowTools)
                 _floating.OpenTools();
 
@@ -344,6 +500,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            _boundary.HideBoundary();
             RestoreMainBar();
             MessageBox.Show($"Could not start recording:\n\n{ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -390,6 +547,7 @@ public partial class MainWindow : Window
     private void StopRecording()
     {
         if (!_engine.IsRecording) return;
+        _boundary.HideBoundary();
         var saved = _engine.Stop();
         Title = saved != null ? $"SR Master · Saved {Path.GetFileName(saved)}" : "SR Master";
         UpdateRecordingUi();
@@ -421,13 +579,9 @@ public partial class MainWindow : Window
     {
         try
         {
-            System.Drawing.Rectangle? region = _selectedRegion.HasValue
-                ? new System.Drawing.Rectangle(
-                    (int)_selectedRegion.Value.Left,
-                    (int)_selectedRegion.Value.Top,
-                    (int)_selectedRegion.Value.Width,
-                    (int)_selectedRegion.Value.Height)
-                : null;
+            System.Drawing.Rectangle? region = _settings.RegionMode == "fullscreen"
+                ? null
+                : ResolveActiveCaptureBounds();
             var path = GraphicsCaptureEngine.CaptureScreenshotPng(GraphicsCaptureEngine.DefaultScreenshotDirectory, region);
             Title = $"SR Master · Saved {Path.GetFileName(path)}";
             RefreshVideoList();
@@ -520,6 +674,16 @@ public partial class MainWindow : Window
     private void ToggleAutoTools_Click(object sender, RoutedEventArgs e)
     {
         _settings.AutoShowTools = !_settings.AutoShowTools;
+        SaveSettings();
+        SyncAllUi();
+    }
+
+    private void ToggleStartup_Click(object sender, RoutedEventArgs e) => ToggleStartupInternal();
+
+    private void ToggleStartupInternal()
+    {
+        _settings.RunAtStartup = !_settings.RunAtStartup;
+        StartupManager.SetEnabled(_settings.RunAtStartup);
         SaveSettings();
         SyncAllUi();
     }
