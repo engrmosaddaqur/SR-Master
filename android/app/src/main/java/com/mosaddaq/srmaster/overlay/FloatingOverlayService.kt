@@ -54,8 +54,6 @@ class FloatingOverlayService : Service() {
     private var toolsBarParams: WindowManager.LayoutParams? = null
     private var colorPopupView: View? = null
     private var thicknessPopupView: View? = null
-    private var boundaryView: RecordingBoundaryView? = null
-    private var activeRegionMode: String = "fullscreen"
 
     private data class ToolStyle(var colorHex: String, var thickness: Float)
 
@@ -227,10 +225,6 @@ class FloatingOverlayService : Service() {
         }
         when (intent?.action) {
             ACTION_SHOW_BUBBLE -> {
-                activeRegionMode = intent.getStringExtra(EXTRA_REGION_MODE) ?: activeRegionMode
-                if (RecordingState.isRecording) {
-                    showBoundary(activeRegionMode)
-                }
                 showBubble()
             }
             ACTION_HIDE_BUBBLE -> {
@@ -248,61 +242,6 @@ class FloatingOverlayService : Service() {
             else -> showBubble()
         }
         return START_NOT_STICKY
-    }
-
-    // ---- Non-Touchable Blue Recording Boundary Line ----
-    private inner class RecordingBoundaryView(context: Context, private val excludeTaskbar: Boolean) : View(context) {
-        private val density = context.resources.displayMetrics.density
-        private val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = Color.parseColor("#2563EB")
-            strokeWidth = 3.2f * density
-        }
-        private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            color = Color.parseColor("#CC38BDF8")
-            strokeWidth = 1.0f * density
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val navInset = if (excludeTaskbar) getNavigationBarHeight().toFloat() else 0f
-            val w = width.toFloat()
-            val h = (height.toFloat() - navInset).coerceAtLeast(16f * density)
-            val half = outerPaint.strokeWidth / 2f
-            canvas.drawRect(half, half, w - half, h - half, outerPaint)
-            val innerInset = outerPaint.strokeWidth + 0.5f * density
-            canvas.drawRect(innerInset, innerInset, w - innerInset, h - innerInset, innerPaint)
-        }
-    }
-
-    private fun getNavigationBarHeight(): Int {
-        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(42)
-    }
-
-    private fun showBoundary(regionMode: String) {
-        removeBoundary()
-        val excludeTaskbar = regionMode == "workarea"
-        val view = RecordingBoundaryView(this, excludeTaskbar)
-        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            flags,
-            PixelFormat.TRANSLUCENT
-        )
-        boundaryView = view
-        safeAdd(view, params)
-    }
-
-    private fun removeBoundary() {
-        boundaryView?.let { safeRemove(it) }
-        boundaryView = null
     }
 
     // ---- Modern Digital HUD Floating Button ----
@@ -1433,7 +1372,6 @@ class FloatingOverlayService : Service() {
         closeMenu()
         closeTools()
         removeBubble()
-        removeBoundary()
     }
 
     private fun safeAdd(v: View, p: WindowManager.LayoutParams) {

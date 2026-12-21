@@ -378,21 +378,10 @@ class MainActivity : AppCompatActivity() {
             setTextColor(textMuted)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, dp(10), 0)
+            setPadding(0, 0, dp(2), 0)
         }
         statusBadgeText = badge
         addView(badge)
-
-        addView(FrameLayout(this@MainActivity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-            background = rippleRounded(Color.TRANSPARENT, 10)
-            setOnClickListener { showSettingsDialog() }
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_nav_settings)
-                imageTintList = ColorStateList.valueOf(textMuted)
-                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
-            })
-        })
     }
 
     private fun buildScreenCard(): LinearLayout {
@@ -592,7 +581,6 @@ class MainActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58))
 
         addView(footerItem(R.drawable.ic_list, "Videos") { showLibraryDialog() })
-        addView(footerItem(R.drawable.ic_camera, "Screenshot") { showScreenshotModeDialog() })
         addView(footerItem(R.drawable.ic_nav_settings, "Settings") { showSettingsDialog() })
     }
 
@@ -1063,8 +1051,8 @@ class MainActivity : AppCompatActivity() {
     // ---- Compact Dark Dialogs ----
     private fun showRegionAndQualityDialog() {
         val options = arrayOf(
-            "Full Screen (Blue boundary)",
-            "Full Screen without Taskbar (Blue boundary)",
+            "Full Screen",
+            "Full Screen without Taskbar",
             "HD Resolution & FPS..."
         )
         showDarkChoiceDialog("Recording Region", options) { idx ->
@@ -1113,7 +1101,7 @@ class MainActivity : AppCompatActivity() {
 
         val regionOptions = listOf("Full Screen", "No Taskbar")
         val activeRegionLabel = if (getRegionMode() == "workarea") "No Taskbar" else "Full Screen"
-        container.addView(settingLabel("Recording Region (Blue Boundary)"))
+        container.addView(settingLabel("Recording Region"))
         container.addView(buildChipRow(regionOptions, activeRegionLabel) { picked ->
             val mode = if (picked == "No Taskbar") "workarea" else "fullscreen"
             prefs.edit().putString("region_mode", mode).apply()
