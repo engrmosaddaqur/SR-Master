@@ -38,8 +38,8 @@ function copyStylesToWindow(targetWin: Window): void {
   }
   targetDoc.title = 'SR Master Controls';
   targetDoc.body.style.margin = '0';
-  targetDoc.body.style.background = '#111318';
-  targetDoc.body.style.color = '#F4F5F7';
+  targetDoc.body.style.background = '#1E1E1F';
+  targetDoc.body.style.color = '#F5F5F7';
   targetDoc.body.style.overflow = 'hidden';
 }
 

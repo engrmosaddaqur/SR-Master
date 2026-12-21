@@ -59,10 +59,10 @@ export function MediaPreviewModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] overflow-hidden shadow-2xl"
+        className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-4">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-[#3A3A3D] flex items-center justify-between gap-4">
           {editing ? (
             <form
               className="flex items-center gap-2 flex-1 min-w-0"
@@ -76,32 +76,32 @@ export function MediaPreviewModal({
                 autoFocus
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
-                className="flex-1 min-w-0 rounded-lg border border-[#6C63FF] bg-slate-50 dark:bg-[#222833] px-3 py-1.5 text-sm text-slate-900 dark:text-[#F4F5F7] focus:outline-none"
+                className="flex-1 min-w-0 rounded-lg border border-[#2563EB] bg-slate-50 dark:bg-[#323236] px-3 py-1.5 text-sm text-slate-900 dark:text-[#F5F5F7] focus:outline-none"
               />
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-lg bg-[#6C63FF] text-white text-xs font-medium cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white text-xs font-medium cursor-pointer"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#222833] text-xs text-slate-600 dark:text-[#A3AAB5] cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#323236] text-xs text-slate-600 dark:text-[#9A9AA3] cursor-pointer"
               >
                 Cancel
               </button>
             </form>
           ) : (
             <div className="flex items-center gap-2 min-w-0">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
+              <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F5F7] truncate">
                 {record.name}
               </h3>
               <button
                 type="button"
                 onClick={() => setEditing(true)}
                 aria-label="Rename"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#323236] cursor-pointer shrink-0"
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>
@@ -112,7 +112,7 @@ export function MediaPreviewModal({
             type="button"
             onClick={onClose}
             aria-label="Close preview"
-            className="p-2 rounded-lg text-slate-500 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer shrink-0"
+            className="p-2 rounded-lg text-slate-500 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-[#323236] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -126,7 +126,7 @@ export function MediaPreviewModal({
             <img src={objectUrl} alt={record.name} className="max-w-full max-h-[60vh] object-contain" />
           )}
           {objectUrl && record.kind === 'audio' && (
-            <div className="w-full p-10 flex flex-col items-center justify-center gap-6 bg-[#111318]">
+            <div className="w-full p-10 flex flex-col items-center justify-center gap-6 bg-[#1E1E1F]">
               {record.thumbnailDataUrl && (
                 <img
                   src={record.thumbnailDataUrl}
@@ -139,8 +139,8 @@ export function MediaPreviewModal({
           )}
         </div>
 
-        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-slate-200 dark:border-white/10">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-[#A3AAB5] tabular-nums">
+        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-slate-200 dark:border-[#3A3A3D]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-[#9A9AA3] tabular-nums">
             <span>{record.extension.toUpperCase()}</span>
             <span aria-hidden="true">·</span>
             <span>{formatBytes(record.size)}</span>
@@ -171,7 +171,7 @@ export function MediaPreviewModal({
                     void onCaptureFrame(videoRef.current, record);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
                 Save Frame
@@ -184,7 +184,7 @@ export function MediaPreviewModal({
                   onClose();
                   onEditInTools(record);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium cursor-pointer"
               >
                 <Scissors className="w-3.5 h-3.5" />
                 Video Tools
@@ -193,7 +193,7 @@ export function MediaPreviewModal({
             <button
               type="button"
               onClick={() => onShare(record)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" />
               Share
@@ -201,7 +201,7 @@ export function MediaPreviewModal({
             <button
               type="button"
               onClick={() => onDownload(record)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Download
@@ -212,7 +212,7 @@ export function MediaPreviewModal({
                 onClose();
                 onDelete(record);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[#FF4545] hover:bg-red-500/10 text-xs font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[#E1364A] hover:bg-red-500/10 text-xs font-medium cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Delete

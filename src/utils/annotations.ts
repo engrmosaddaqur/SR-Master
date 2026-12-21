@@ -196,7 +196,7 @@ export function renderAnnotationStroke(
 
       // Subtle dark scrim for crisp readability over slides or video
       ctx.save();
-      ctx.fillStyle = s.color.toLowerCase() === '#111318' ? 'rgba(255,255,255,0.88)' : 'rgba(17,19,24,0.78)';
+      ctx.fillStyle = s.color.toLowerCase() === '#1E1E1F' ? 'rgba(255,255,255,0.88)' : 'rgba(17,19,24,0.78)';
       ctx.beginPath();
       ctx.roundRect(x - padX, y - padY, maxLineW + padX * 2, lines.length * lineHeight + padY * 2, 8);
       ctx.fill();
@@ -219,7 +219,7 @@ export function renderLaserTrail(
   w: number,
   h: number,
   now: number,
-  color = '#FF4545',
+  color = '#E1364A',
   ttlMs = 950
 ): void {
   const live = points.filter((p) => now - p.createdAt < ttlMs);

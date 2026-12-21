@@ -82,7 +82,7 @@ export function generateAudioThumbnail(label = 'Audio Recording'): string {
   canvas.height = 270;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  ctx.fillStyle = '#191D24';
+  ctx.fillStyle = '#19191B';
   ctx.fillRect(0, 0, 480, 270);
 
   const barCount = 34;
@@ -97,13 +97,13 @@ export function generateAudioThumbnail(label = 'Audio Recording'): string {
     const wave = Math.abs(Math.sin(i * 0.72 + 0.4)) * 0.7 + 0.3;
     const h = Math.max(12, Math.round(env * wave * 120));
     const y = (270 - h) / 2 - 10;
-    ctx.fillStyle = i % 3 === 0 ? '#00C9A7' : '#6C63FF';
+    ctx.fillStyle = i % 3 === 0 ? '#0EA5E9' : '#2563EB';
     ctx.beginPath();
     ctx.roundRect(startX + i * (barWidth + gap), y, barWidth, h, 3);
     ctx.fill();
   }
 
-  ctx.fillStyle = '#A3AAB5';
+  ctx.fillStyle = '#9A9AA3';
   ctx.font = '500 14px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(label.slice(0, 32), 240, 232);

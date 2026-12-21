@@ -6,15 +6,15 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-sr-indigo: #6C63FF;
-  --color-sr-indigo-hover: #5B52EE;
-  --color-sr-teal: #00C9A7;
-  --color-sr-rec: #FF4545;
-  --color-sr-bg: #111318;
-  --color-sr-sidebar: #191D24;
-  --color-sr-panel: #222833;
-  --color-sr-text: #F4F5F7;
-  --color-sr-muted: #A3AAB5;
+  --color-sr-indigo: #2563EB;
+  --color-sr-indigo-hover: #1D4ED8;
+  --color-sr-teal: #0EA5E9;
+  --color-sr-rec: #E1364A;
+  --color-sr-bg: #1E1E1F;
+  --color-sr-sidebar: #19191B;
+  --color-sr-panel: #262629;
+  --color-sr-text: #F5F5F7;
+  --color-sr-muted: #9A9AA3;
 }
 
 @layer base {

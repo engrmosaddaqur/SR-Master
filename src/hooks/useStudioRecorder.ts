@@ -64,7 +64,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
   // Live online class annotation state (shared between idle preview & live recorded canvas)
   const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('pointer');
-  const [annotationColor, setAnnotationColor] = useState<string>('#FF4545');
+  const [annotationColor, setAnnotationColor] = useState<string>('#E1364A');
   const [annotationSize, setAnnotationSize] = useState<number>(2);
   const [annotationFilled, setAnnotationFilled] = useState<boolean>(false);
   const [annotations, setAnnotations] = useState<AnnotationStroke[]>([]);
@@ -102,7 +102,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const annotationsRef = useRef<AnnotationStroke[]>([]);
   const redoStackRef = useRef<AnnotationStroke[][]>([]);
   const laserPointsRef = useRef<LaserPoint[]>([]);
-  const laserColorRef = useRef<string>('#FF4545');
+  const laserColorRef = useRef<string>('#E1364A');
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
 
   useEffect(() => {
@@ -114,7 +114,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   }, [settings]);
 
   useEffect(() => {
-    laserColorRef.current = annotationColor === '#111318' ? '#FF4545' : annotationColor;
+    laserColorRef.current = annotationColor === '#1E1E1F' ? '#E1364A' : annotationColor;
   }, [annotationColor]);
 
   // Warn before accidentally closing/refreshing tab during live recording
@@ -512,7 +512,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       const s = settingsRef.current;
       const now = performance.now();
       const screenVid = hiddenScreenVideoRef.current;
-      ctx.fillStyle = '#111318';
+      ctx.fillStyle = '#1E1E1F';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       // Smooth exponential interpolation toward target zoom/pan viewport

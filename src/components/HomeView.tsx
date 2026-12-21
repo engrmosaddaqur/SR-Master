@@ -1,288 +1,337 @@
+import { useState } from 'react';
 import {
   Camera,
-  Code2,
-  FolderOpen,
-  HardDrive,
+  Crop,
   Mic,
+  MicOff,
   Monitor,
+  Pause,
+  Pencil,
   Play,
-  Scissors,
-  SlidersHorizontal,
-  Video,
+  X,
 } from 'lucide-react';
-import type { AppSettings, AppView, MediaRecordMeta, StorageSummary } from '../types';
-import { formatBytes, formatDuration, selectVideoCodec } from '../utils/format';
+import type { AppSettings, AppView, FrameRatePreset, RecorderStatus, ResolutionPreset, ScreenshotFormat } from '../types';
+import { formatDuration } from '../utils/format';
 
 interface HomeViewProps {
   settings: AppSettings;
-  records: MediaRecordMeta[];
-  storage: StorageSummary;
+  recorderStatus: RecorderStatus;
+  elapsedSeconds: number;
+  countdownRemaining: number;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onNavigate: (view: AppView) => void;
-  onQuickRecord: () => void;
-  onQuickScreenshot: () => void;
-  onOpenRecord: (record: MediaRecordMeta) => void;
+  onStartRecord: () => void;
+  onPauseRecord: () => void;
+  onResumeRecord: () => void;
+  onStopRecord: () => void;
+  onOpenDrawTools: () => void;
+  onQuickScreenshot: (format: ScreenshotFormat) => Promise<void>;
+  onQuickRegionScreenshot: (format: ScreenshotFormat) => Promise<void>;
 }
 
-const APP_ICON_SRC = '/sr-master-icon.png';
+const RESOLUTIONS: { value: ResolutionPreset; label: string }[] = [
+  { value: '720p', label: '720p HD' },
+  { value: '1080p', label: '1080p Full HD' },
+  { value: '1440p', label: '1440p QHD' },
+  { value: '4k', label: '4K UHD' },
+];
+
+const FPS_OPTIONS: FrameRatePreset[] = [24, 30, 60];
 
 export function HomeView({
   settings,
-  records,
-  storage,
+  recorderStatus,
+  elapsedSeconds,
+  countdownRemaining,
+  onUpdateSettings,
   onNavigate,
-  onQuickRecord,
+  onStartRecord,
+  onPauseRecord,
+  onResumeRecord,
+  onStopRecord,
+  onOpenDrawTools,
   onQuickScreenshot,
-  onOpenRecord,
+  onQuickRegionScreenshot,
 }: HomeViewProps) {
-  const lastRecording = records.find((r) => r.kind === 'video' || r.kind === 'audio') || null;
-  const codec = selectVideoCodec(settings.preferredFormat);
-  const usedPct = storage.quotaBytes > 0 ? Math.min(100, Math.round((storage.usedBytes / storage.quotaBytes) * 100)) : 0;
+  const [regionModalOpen, setRegionModalOpen] = useState(false);
+  const [shotModalOpen, setShotModalOpen] = useState(false);
 
-  const audioMode =
-    settings.micEnabled && settings.systemAudioEnabled
-      ? 'Mic+Sys'
-      : settings.micEnabled
-        ? 'Mic'
-        : settings.systemAudioEnabled
-          ? 'Sys'
-          : 'Mute';
+  const isRecording = recorderStatus === 'recording';
+  const isPaused = recorderStatus === 'paused';
+  const isCounting = recorderStatus === 'countdown';
+  const isActive = isRecording || isPaused;
 
-  const quickTiles: {
-    icon: typeof Monitor;
-    label: string;
-    sub: string;
-    view: AppView;
-    accent: string;
-  }[] = [
-    { icon: Monitor, label: 'Screen', sub: 'Display & tab', view: 'recorder', accent: 'text-[#6C63FF] bg-[#6C63FF]/12' },
-    { icon: Mic, label: 'Audio', sub: 'Mic capture', view: 'audio', accent: 'text-[#009E82] dark:text-[#00C9A7] bg-[#00C9A7]/12' },
-    { icon: Camera, label: 'Shots', sub: 'PNG / JPG', view: 'screenshot', accent: 'text-amber-600 dark:text-amber-400 bg-amber-500/12' },
-    { icon: FolderOpen, label: 'Library', sub: `${records.length} items`, view: 'library', accent: 'text-sky-600 dark:text-sky-400 bg-sky-500/12' },
-    { icon: Scissors, label: 'Tools', sub: 'Trim & WAV', view: 'tools', accent: 'text-rose-600 dark:text-rose-400 bg-rose-500/12' },
-    { icon: Code2, label: 'Builds', sub: 'APK & EXE', view: 'blueprints', accent: 'text-indigo-600 dark:text-indigo-400 bg-indigo-500/12' },
-  ];
+  const handleRecClick = () => {
+    if (isActive || isCounting) {
+      onStopRecord();
+    } else {
+      onStartRecord();
+    }
+  };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-3 lg:gap-4 overflow-hidden select-none">
-      {/* Compact Hero Bar (Fit-to-Screen) */}
-      <section className="shrink-0 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 border border-slate-200 dark:border-white/10 bg-[#191D24]">
-            <img
-              src={APP_ICON_SRC}
-              alt="SR Master studio icon"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+    <div className="h-full min-h-0 flex flex-col items-center justify-center gap-6 sm:gap-8 px-2 sm:px-6 select-none overflow-hidden">
+      {/* Subtle Live Timer / Countdown when Active */}
+      <div className="h-8 flex items-center justify-center">
+        {isActive && (
+          <div className="font-mono text-2xl sm:text-3xl font-semibold tabular-nums tracking-tight text-slate-900 dark:text-[#F5F5F7]">
+            {formatDuration(elapsedSeconds)}
           </div>
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F4F5F7] truncate">
-              SR Master Studio
-            </h1>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] sm:text-xs font-mono text-slate-500 dark:text-[#A3AAB5] truncate tabular-nums">
-              <span>{settings.resolution.toUpperCase()}</span>
-              <span aria-hidden="true">·</span>
-              <span>{settings.frameRate} FPS</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">{codec.label.split(' ')[0]}</span>
-            </div>
+        )}
+        {isCounting && (
+          <div className="font-mono text-xl sm:text-2xl font-semibold tabular-nums text-[#0EA5E9]">
+            Starting in {countdownRemaining}…
           </div>
-        </div>
+        )}
+      </div>
 
-        <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onQuickRecord}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+      {/* 2 × 2 Android-Style Tactile Action Cards */}
+      <div className="w-full max-w-[440px] lg:max-w-[560px] grid grid-cols-2 gap-3.5 sm:gap-4">
+        {/* Card 1: Full Screen / Quality */}
+        <button
+          type="button"
+          onClick={() => setRegionModalOpen(true)}
+          className="min-h-[126px] sm:min-h-[144px] rounded-2xl border border-[#2563EB]/85 bg-blue-50/80 dark:bg-[#1A2636] hover:bg-blue-100/80 dark:hover:bg-[#1F2F42] px-4 py-5 flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.98]"
+        >
+          <Monitor className="w-7 h-7 sm:w-8 sm:h-8 text-slate-900 dark:text-[#F5F5F7]" strokeWidth={1.75} />
+          <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-[#F5F5F7] whitespace-nowrap">
+            Full Screen
+          </div>
+          <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-[#9A9AA3] whitespace-nowrap">
+            {settings.resolution.toUpperCase()} · {settings.frameRate} FPS
+          </div>
+        </button>
+
+        {/* Card 2: Microphone Toggle */}
+        <button
+          type="button"
+          onClick={() => onUpdateSettings({ micEnabled: !settings.micEnabled })}
+          className={`min-h-[126px] sm:min-h-[144px] rounded-2xl border px-4 py-5 flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.98] ${
+            settings.micEnabled
+              ? 'border-[#0EA5E9]/85 bg-sky-50/80 dark:bg-[#182B36] hover:bg-sky-100/80 dark:hover:bg-[#1D3542]'
+              : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#2A2A2C] hover:bg-slate-50 dark:hover:bg-[#323236]'
+          }`}
+        >
+          {settings.micEnabled ? (
+            <Mic className="w-7 h-7 sm:w-8 sm:h-8 text-slate-900 dark:text-[#F5F5F7]" strokeWidth={1.75} />
+          ) : (
+            <MicOff className="w-7 h-7 sm:w-8 sm:h-8 text-slate-400 dark:text-[#8E8E95]" strokeWidth={1.75} />
+          )}
+          <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-[#F5F5F7] whitespace-nowrap">
+            Microphone
+          </div>
+          <div
+            className={`text-xs font-semibold tracking-wide whitespace-nowrap ${
+              settings.micEnabled ? 'text-[#0284C7] dark:text-[#0EA5E9]' : 'text-slate-500 dark:text-[#9A9AA3]'
+            }`}
           >
-            <Video className="w-4 h-4 shrink-0" />
-            Record
-          </button>
-          <button
-            type="button"
-            onClick={onQuickScreenshot}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-900 dark:text-[#F4F5F7] text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Camera className="w-4 h-4 shrink-0" />
+            {settings.micEnabled ? 'ON' : 'OFF'}
+          </div>
+        </button>
+
+        {/* Card 3: Draw Tools */}
+        <button
+          type="button"
+          onClick={onOpenDrawTools}
+          className="min-h-[126px] sm:min-h-[144px] rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#2A2A2C] hover:bg-slate-50 dark:hover:bg-[#323236] px-4 py-5 flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.98]"
+        >
+          <Pencil className="w-7 h-7 sm:w-8 sm:h-8 text-slate-900 dark:text-[#F5F5F7]" strokeWidth={1.75} />
+          <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-[#F5F5F7] whitespace-nowrap">
+            Draw Tools
+          </div>
+          <div className="text-xs text-slate-500 dark:text-[#9A9AA3] whitespace-nowrap">
+            Toolbar
+          </div>
+        </button>
+
+        {/* Card 4: Screenshot (Full / Region) */}
+        <button
+          type="button"
+          onClick={() => setShotModalOpen(true)}
+          className="min-h-[126px] sm:min-h-[144px] rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#2A2A2C] hover:bg-slate-50 dark:hover:bg-[#323236] px-4 py-5 flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.98]"
+        >
+          <Camera className="w-7 h-7 sm:w-8 sm:h-8 text-slate-900 dark:text-[#F5F5F7]" strokeWidth={1.75} />
+          <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-[#F5F5F7] whitespace-nowrap">
             Screenshot
+          </div>
+          <div className="text-xs text-slate-500 dark:text-[#9A9AA3] whitespace-nowrap">
+            Full / Region
+          </div>
+        </button>
+      </div>
+
+      {/* Dominant Centered Digital REC / STOP Circle */}
+      <div className="flex flex-col items-center gap-4 pt-1">
+        <button
+          type="button"
+          onClick={handleRecClick}
+          aria-label={isActive ? 'Stop recording' : isCounting ? 'Cancel countdown' : 'Start recording'}
+          className={`w-[128px] h-[128px] sm:w-[140px] sm:h-[140px] rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer ${
+            isPaused
+              ? 'bg-[#F59E0B]/25'
+              : isCounting
+                ? 'bg-[#0EA5E9]/25'
+                : 'bg-[#E1364A]/25'
+          }`}
+        >
+          <span
+            className={`w-[96px] h-[96px] sm:w-[106px] sm:h-[106px] rounded-full flex items-center justify-center text-white text-2xl sm:text-[26px] font-bold tracking-wide shadow-lg transition-colors ${
+              isPaused
+                ? 'bg-[#F59E0B] hover:bg-[#D97706]'
+                : isCounting
+                  ? 'bg-[#0EA5E9] hover:bg-[#0284C7]'
+                  : 'bg-[#E1364A] hover:bg-[#CC2B3E]'
+            }`}
+          >
+            {isActive ? 'STOP' : isCounting ? 'STOP' : 'REC'}
+          </span>
+        </button>
+
+        {isActive && (
+          <button
+            type="button"
+            onClick={isPaused ? onResumeRecord : onPauseRecord}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#2A2A2C] hover:bg-slate-50 dark:hover:bg-[#343438] text-xs font-semibold text-slate-900 dark:text-[#F5F5F7] cursor-pointer transition-colors"
+          >
+            {isPaused ? <Play className="w-3.5 h-3.5 fill-current text-[#F59E0B]" /> : <Pause className="w-3.5 h-3.5 fill-current" />}
+            {isPaused ? 'Resume' : 'Pause'}
           </button>
-        </div>
-      </section>
+        )}
+      </div>
 
-      {/* Compact 4-Stat Icon Strip */}
-      <section className="shrink-0 grid grid-cols-4 gap-2 sm:gap-3">
-        <button
-          type="button"
-          onClick={() => onNavigate('library')}
-          className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:border-[#6C63FF]/50 p-2.5 sm:p-4 text-left transition-colors cursor-pointer min-w-0"
+      {/* Resolution & FPS Picker Modal */}
+      {regionModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setRegionModalOpen(false)}
         >
-          <Video className="w-4 h-4 text-[#6C63FF]" />
-          <div className="mt-1.5 text-base sm:text-2xl font-bold tabular-nums text-slate-900 dark:text-[#F4F5F7] leading-none">
-            {storage.videoCount}
-          </div>
-          <div className="mt-1 text-[10px] sm:text-xs text-slate-500 dark:text-[#A3AAB5] truncate">
-            Videos
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('library')}
-          className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:border-[#00C9A7]/50 p-2.5 sm:p-4 text-left transition-colors cursor-pointer min-w-0"
-        >
-          <HardDrive className="w-4 h-4 text-[#009E82] dark:text-[#00C9A7]" />
-          <div className="mt-1.5 text-sm sm:text-2xl font-bold tabular-nums text-slate-900 dark:text-[#F4F5F7] leading-none truncate">
-            {formatBytes(storage.libraryBytes)}
-          </div>
-          <div className="mt-1.5 h-1 w-full rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#00C9A7]"
-              style={{ width: `${Math.max(storage.libraryBytes > 0 ? 6 : 0, usedPct)}%` }}
-            />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('settings')}
-          className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:border-[#6C63FF]/50 p-2.5 sm:p-4 text-left transition-colors cursor-pointer min-w-0"
-        >
-          <SlidersHorizontal className="w-4 h-4 text-sky-500" />
-          <div className="mt-1.5 text-sm sm:text-2xl font-bold tabular-nums text-slate-900 dark:text-[#F4F5F7] leading-none truncate">
-            {settings.resolution.toUpperCase()}
-          </div>
-          <div className="mt-1 text-[10px] sm:text-xs text-slate-500 dark:text-[#A3AAB5] tabular-nums truncate">
-            {settings.frameRate} FPS
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('audio')}
-          className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:border-[#00C9A7]/50 p-2.5 sm:p-4 text-left transition-colors cursor-pointer min-w-0"
-        >
-          <Mic className="w-4 h-4 text-rose-500" />
-          <div className="mt-1.5 text-sm sm:text-2xl font-bold text-slate-900 dark:text-[#F4F5F7] leading-none truncate">
-            {audioMode}
-          </div>
-          <div className="mt-1 text-[10px] sm:text-xs text-slate-500 dark:text-[#A3AAB5] tabular-nums truncate">
-            {settings.audioSampleRate / 1000} kHz
-          </div>
-        </button>
-      </section>
-
-      {/* Main Fit-to-Screen Icon Grid + Last Capture */}
-      <section className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-4 overflow-hidden">
-        {/* 6 Icon-First Studio Tiles (fills screen cleanly, zero scroll) */}
-        <div className="lg:col-span-2 grid grid-cols-3 grid-rows-2 gap-2 sm:gap-3 min-h-0">
-          {quickTiles.map((tile) => {
-            const Icon = tile.icon;
-            return (
-              <button
-                key={tile.view}
-                type="button"
-                onClick={() => onNavigate(tile.view)}
-                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:border-[#6C63FF]/60 hover:bg-slate-50 dark:hover:bg-[#222833] p-2.5 sm:p-4 flex flex-col items-center justify-center text-center gap-2 transition-colors cursor-pointer min-h-0 overflow-hidden"
-              >
-                <div className={`w-11 h-11 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0 ${tile.accent}`}>
-                  <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
-                </div>
-                <div className="min-w-0 max-w-full">
-                  <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
-                    {tile.label}
-                  </div>
-                  <div className="hidden sm:block text-[11px] text-slate-500 dark:text-[#A3AAB5] truncate mt-0.5">
-                    {tile.sub}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Desktop Last Recording Card (Fit-to-Screen) */}
-        <div className="hidden lg:flex flex-col rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 min-h-0 overflow-hidden">
-          <div className="flex items-center justify-between mb-3 shrink-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Last Capture</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('library')}
-              className="text-xs font-medium text-[#6C63FF] hover:underline cursor-pointer"
-            >
-              View All
-            </button>
-          </div>
-
-          {lastRecording ? (
-            <div className="flex-1 min-h-0 flex flex-col gap-3">
+          <div
+            className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#19191B] p-5 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F5F7]">Capture Quality</h3>
               <button
                 type="button"
-                onClick={() => onOpenRecord(lastRecording)}
-                className="relative flex-1 min-h-0 w-full rounded-xl overflow-hidden bg-slate-900 group cursor-pointer border border-slate-200 dark:border-white/10"
+                aria-label="Close"
+                onClick={() => setRegionModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
               >
-                {lastRecording.thumbnailDataUrl ? (
-                  <img
-                    src={lastRecording.thumbnailDataUrl}
-                    alt={lastRecording.name}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-[#222833] text-[#A3AAB5]">
-                    <Video className="w-10 h-10" />
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-black/30 group-hover:bg-black/45 transition-colors flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-full bg-white/90 text-slate-900 flex items-center justify-center">
-                    <Play className="w-5 h-5 ml-0.5" />
-                  </div>
-                </div>
+                <X className="w-4 h-4" />
               </button>
-              <div className="shrink-0 flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-slate-900 dark:text-[#F4F5F7] truncate">
-                  {lastRecording.name}
-                </span>
-                <span className="font-mono tabular-nums text-slate-500 dark:text-[#A3AAB5] shrink-0">
-                  {formatDuration(lastRecording.duration)}
-                </span>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-[#9A9AA3]">Resolution</div>
+              <div className="grid grid-cols-2 gap-2">
+                {RESOLUTIONS.map((res) => (
+                  <button
+                    key={res.value}
+                    type="button"
+                    onClick={() => onUpdateSettings({ resolution: res.value })}
+                    className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      settings.resolution === res.value
+                        ? 'bg-[#2563EB] text-white'
+                        : 'bg-slate-100 dark:bg-[#2A2A2C] text-slate-800 dark:text-[#F5F5F7] hover:bg-slate-200 dark:hover:bg-[#343438]'
+                    }`}
+                  >
+                    {res.label}
+                  </button>
+                ))}
               </div>
             </div>
-          ) : (
-            <div className="flex-1 min-h-0 rounded-xl bg-slate-50 dark:bg-[#222833]/60 border border-dashed border-slate-300 dark:border-white/15 flex flex-col items-center justify-center p-4 text-center">
-              <Monitor className="w-8 h-8 text-slate-400 dark:text-[#A3AAB5]" />
-              <p className="mt-2.5 text-sm font-medium text-slate-800 dark:text-[#F4F5F7]">No captures yet</p>
+
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-500 dark:text-[#9A9AA3]">Frame Rate</div>
+              <div className="grid grid-cols-3 gap-2">
+                {FPS_OPTIONS.map((fps) => (
+                  <button
+                    key={fps}
+                    type="button"
+                    onClick={() => onUpdateSettings({ frameRate: fps })}
+                    className={`px-3 py-2.5 rounded-xl text-xs font-semibold font-mono tabular-nums transition-colors cursor-pointer ${
+                      settings.frameRate === fps
+                        ? 'bg-[#2563EB] text-white'
+                        : 'bg-slate-100 dark:bg-[#2A2A2C] text-slate-800 dark:text-[#F5F5F7] hover:bg-slate-200 dark:hover:bg-[#343438]'
+                    }`}
+                  >
+                    {fps} FPS
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
               <button
                 type="button"
-                onClick={onQuickRecord}
-                className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
+                onClick={() => {
+                  setRegionModalOpen(false);
+                  onNavigate('recorder');
+                }}
+                className="text-xs font-medium text-[#2563EB] dark:text-[#38BDF8] hover:underline cursor-pointer"
               >
-                <Video className="w-3.5 h-3.5" />
-                Start
+                Open Full Studio
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegionModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
+              >
+                Done
               </button>
             </div>
-          )}
+          </div>
         </div>
-      </section>
+      )}
 
-      {/* Mobile Compact Last Capture Strip (No Scroll) */}
-      <button
-        type="button"
-        onClick={() => (lastRecording ? onOpenRecord(lastRecording) : onQuickRecord())}
-        className="lg:hidden shrink-0 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] px-3.5 py-2.5 flex items-center gap-3 text-left cursor-pointer"
-      >
-        <div className="w-9 h-9 rounded-lg bg-[#6C63FF]/15 text-[#6C63FF] flex items-center justify-center shrink-0">
-          {lastRecording ? <Play className="w-4 h-4 ml-0.5" /> : <Video className="w-4 h-4" />}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
-            {lastRecording ? lastRecording.name : 'No recordings yet'}
+      {/* Screenshot Mode Picker Modal */}
+      {shotModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShotModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#19191B] p-5 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-1">
+              <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F5F7]">Screenshot Mode</h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setShotModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShotModalOpen(false);
+                void onQuickScreenshot(settings.defaultScreenshotFormat);
+              }}
+              className="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#2A2A2C] dark:hover:bg-[#343438] text-sm font-semibold text-slate-900 dark:text-[#F5F5F7] transition-colors cursor-pointer"
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              Full Screen &amp; Copy
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShotModalOpen(false);
+                void onQuickRegionScreenshot(settings.defaultScreenshotFormat);
+              }}
+              className="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-sm font-semibold text-white transition-colors cursor-pointer"
+            >
+              <Crop className="w-4 h-4 shrink-0" />
+              Select Region &amp; Copy
+            </button>
           </div>
-          <div className="text-[10.5px] font-mono tabular-nums text-slate-500 dark:text-[#A3AAB5] truncate">
-            {lastRecording
-              ? `${formatDuration(lastRecording.duration)} · ${formatBytes(lastRecording.size)}`
-              : 'Tap to start your first capture'}
-          </div>
         </div>
-      </button>
+      )}
     </div>
   );
 }

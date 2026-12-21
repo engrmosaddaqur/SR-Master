@@ -157,10 +157,10 @@ export function RegionCropModal({
   return (
     <div className="fixed inset-0 z-50 bg-[#080A10]/95 backdrop-blur-sm flex flex-col select-none">
       <div className="px-4 py-3 border-b border-white/10 bg-[#12151C] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-sm text-[#F4F5F7]">
+        <div className="flex items-center gap-2.5 text-sm text-[#F5F5F7]">
           <Crop className="w-4 h-4 text-[#38BDF8]" />
           <span className="font-semibold">Select Screenshot Region</span>
-          <span className="hidden sm:inline text-xs text-[#A3AAB5]">
+          <span className="hidden sm:inline text-xs text-[#9A9AA3]">
             Drag over the image · Enter to copy · Esc to cancel
           </span>
         </div>
@@ -175,7 +175,7 @@ export function RegionCropModal({
             type="button"
             disabled={saving}
             onClick={() => void handleConfirm(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#222833] hover:bg-[#2C3442] text-xs font-medium text-[#F4F5F7] cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2A2A2C] hover:bg-[#2C3442] text-xs font-medium text-[#F5F5F7] cursor-pointer disabled:opacity-50"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             Full Image
@@ -193,7 +193,7 @@ export function RegionCropModal({
             type="button"
             onClick={onCancel}
             aria-label="Cancel region selection"
-            className="p-1.5 rounded-lg text-[#A3AAB5] hover:text-white hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded-lg text-[#9A9AA3] hover:text-white hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

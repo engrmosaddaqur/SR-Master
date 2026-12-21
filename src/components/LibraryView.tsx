@@ -142,7 +142,7 @@ export function LibraryView({
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10 w-fit">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#262629] border border-slate-200 dark:border-[#3A3A3D] w-fit">
             {([
               ['all', 'All'],
               ['video', 'Videos'],
@@ -155,8 +155,8 @@ export function LibraryView({
                 onClick={() => setFilterKind(key)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   filterKind === key
-                    ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
-                    : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                    ? 'bg-white dark:bg-[#323236] text-slate-900 dark:text-[#F5F5F7] shadow-sm'
+                    : 'text-slate-600 dark:text-[#9A9AA3] hover:text-slate-900 dark:hover:text-[#F5F5F7]'
                 }`}
               >
                 {label}
@@ -167,9 +167,9 @@ export function LibraryView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] hover:bg-slate-50 dark:hover:bg-[#222833] text-xs font-medium text-slate-800 dark:text-[#F4F5F7] whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] hover:bg-slate-50 dark:hover:bg-[#323236] text-xs font-medium text-slate-800 dark:text-[#F5F5F7] whitespace-nowrap cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5 text-[#6C63FF]" />
+            <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
             Import
           </button>
 
@@ -182,8 +182,8 @@ export function LibraryView({
               }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium whitespace-nowrap cursor-pointer ${
                 selectMode
-                  ? 'border-[#6C63FF] bg-[#6C63FF]/10 text-[#6C63FF]'
-                  : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] text-slate-700 dark:text-[#A3AAB5]'
+                  ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB]'
+                  : 'border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] text-slate-700 dark:text-[#9A9AA3]'
               }`}
             >
               <CheckSquare className="w-3.5 h-3.5" />
@@ -200,14 +200,14 @@ export function LibraryView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search recordings…"
-              className="w-full rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              className="w-full rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-[#F5F5F7] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
             />
           </div>
 
           <select
             value={sortField}
             onChange={(e) => setSortField(e.target.value as SortField)}
-            className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
+            className="rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] px-3 py-2 text-xs text-slate-900 dark:text-[#F5F5F7]"
           >
             <option value="date">Date</option>
             <option value="name">Name</option>
@@ -219,7 +219,7 @@ export function LibraryView({
             type="button"
             onClick={() => setSortOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
             aria-label="Toggle sort order"
-            className="p-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7] cursor-pointer"
+            className="p-2 rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] text-slate-600 dark:text-[#9A9AA3] hover:text-slate-900 dark:hover:text-[#F5F5F7] cursor-pointer"
           >
             <ArrowUpDown className="w-4 h-4" />
           </button>
@@ -228,16 +228,16 @@ export function LibraryView({
 
       {/* Batch Action Bar */}
       {selectMode && (
-        <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-xs">
             <button
               type="button"
               onClick={toggleSelectAll}
-              className="font-medium text-[#6C63FF] hover:underline cursor-pointer"
+              className="font-medium text-[#2563EB] hover:underline cursor-pointer"
             >
               {selectedIds.size === filtered.length && filtered.length > 0 ? 'Deselect All' : 'Select All'}
             </button>
-            <span className="text-slate-500 dark:text-[#A3AAB5] tabular-nums">
+            <span className="text-slate-500 dark:text-[#9A9AA3] tabular-nums">
               {selectedIds.size} selected
             </span>
           </div>
@@ -246,7 +246,7 @@ export function LibraryView({
               type="button"
               disabled={selectedIds.size === 0 || batchBusy}
               onClick={() => void handleBatchZip()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-medium cursor-pointer disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer disabled:opacity-45"
             >
               <FolderArchive className="w-3.5 h-3.5" />
               {batchBusy ? 'Zipping…' : 'Export ZIP'}
@@ -255,7 +255,7 @@ export function LibraryView({
               type="button"
               disabled={selectedIds.size === 0 || batchBusy}
               onClick={() => void handleBatchDelete()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FF4545]/15 hover:bg-[#FF4545]/25 text-[#FF4545] text-xs font-medium cursor-pointer disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E1364A]/15 hover:bg-[#E1364A]/25 text-[#E1364A] text-xs font-medium cursor-pointer disabled:opacity-45"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Delete Selected
@@ -266,12 +266,12 @@ export function LibraryView({
 
       {/* Empty State */}
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#191D24] py-16 px-6 text-center">
-          <Film className="w-9 h-9 mx-auto text-slate-400 dark:text-[#A3AAB5]" />
-          <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-[#F4F5F7]">
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/15 bg-white dark:bg-[#262629] py-16 px-6 text-center">
+          <Film className="w-9 h-9 mx-auto text-slate-400 dark:text-[#9A9AA3]" />
+          <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-[#F5F5F7]">
             {records.length === 0 ? 'Your library is empty' : 'No matching items found'}
           </h3>
-          <p className="mt-1 text-xs text-slate-500 dark:text-[#A3AAB5] max-w-sm mx-auto">
+          <p className="mt-1 text-xs text-slate-500 dark:text-[#9A9AA3] max-w-sm mx-auto">
             {records.length === 0
               ? 'Recorded videos, audio sessions, and screenshots are saved privately to your device browser storage.'
               : 'Try adjusting your search or switching the category filter.'}
@@ -281,14 +281,14 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={onGoRecord}
-                className="px-5 py-2.5 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
               >
                 Record Your First Video
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium cursor-pointer"
               >
                 Import Existing File
               </button>
@@ -302,8 +302,8 @@ export function LibraryView({
             return (
               <article
                 key={item.id}
-                className={`rounded-2xl border bg-white dark:bg-[#191D24] overflow-hidden flex flex-col transition-colors ${
-                  checked ? 'border-[#6C63FF]' : 'border-slate-200 dark:border-white/10'
+                className={`rounded-2xl border bg-white dark:bg-[#262629] overflow-hidden flex flex-col transition-colors ${
+                  checked ? 'border-[#2563EB]' : 'border-slate-200 dark:border-[#3A3A3D]'
                 }`}
               >
                 <button
@@ -318,7 +318,7 @@ export function LibraryView({
                       className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-[#222833] text-[#A3AAB5]">
+                    <div className="w-full h-full flex items-center justify-center bg-[#2A2A2C] text-[#9A9AA3]">
                       {item.kind === 'audio' ? (
                         <Mic className="w-8 h-8" />
                       ) : item.kind === 'screenshot' ? (
@@ -332,7 +332,7 @@ export function LibraryView({
                   {selectMode && (
                     <div className="absolute top-2.5 left-2.5 p-1 rounded-md bg-black/70 text-white">
                       {checked ? (
-                        <CheckSquare className="w-4 h-4 text-[#00C9A7]" />
+                        <CheckSquare className="w-4 h-4 text-[#0EA5E9]" />
                       ) : (
                         <Square className="w-4 h-4 text-white/80" />
                       )}
@@ -369,23 +369,23 @@ export function LibraryView({
                           value={renameDraft}
                           onChange={(e) => setRenameDraft(e.target.value)}
                           onBlur={() => void commitRename()}
-                          className="flex-1 min-w-0 rounded border border-[#6C63FF] bg-slate-50 dark:bg-[#222833] px-2 py-1 text-xs text-slate-900 dark:text-[#F4F5F7] focus:outline-none"
+                          className="flex-1 min-w-0 rounded border border-[#2563EB] bg-slate-50 dark:bg-[#323236] px-2 py-1 text-xs text-slate-900 dark:text-[#F5F5F7] focus:outline-none"
                         />
                       </form>
                     ) : (
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F5F5F7] truncate">
                         {item.name}
                       </h3>
                     )}
 
-                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500 dark:text-[#A3AAB5] tabular-nums">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-500 dark:text-[#9A9AA3] tabular-nums">
                       <span>{item.kind === 'video' ? 'Video' : item.kind === 'audio' ? 'Audio' : 'Image'}</span>
                       <span aria-hidden="true">·</span>
                       <span>{item.extension.toUpperCase()}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono">{formatBytes(item.size)}</span>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-400 dark:text-[#A3AAB5]/75">
+                    <div className="mt-0.5 text-[11px] text-slate-400 dark:text-[#9A9AA3]/75">
                       {formatDate(item.createdAt)}
                     </div>
                   </div>
@@ -396,7 +396,7 @@ export function LibraryView({
                         type="button"
                         onClick={() => onDownloadRecord(item)}
                         title="Download file"
-                        className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
+                        className="p-2 rounded-lg text-slate-600 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-[#323236] cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -404,7 +404,7 @@ export function LibraryView({
                         type="button"
                         onClick={() => onShareRecord(item)}
                         title="Share file"
-                        className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
+                        className="p-2 rounded-lg text-slate-600 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-[#323236] cursor-pointer"
                       >
                         <Share2 className="w-3.5 h-3.5" />
                       </button>
@@ -412,7 +412,7 @@ export function LibraryView({
                         type="button"
                         onClick={() => startRename(item)}
                         title="Rename"
-                        className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
+                        className="p-2 rounded-lg text-slate-600 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-[#323236] cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -421,7 +421,7 @@ export function LibraryView({
                           type="button"
                           onClick={() => onEditInTools(item)}
                           title="Trim or extract audio"
-                          className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
+                          className="p-2 rounded-lg text-slate-600 dark:text-[#9A9AA3] hover:bg-slate-100 dark:hover:bg-[#323236] cursor-pointer"
                         >
                           <Scissors className="w-3.5 h-3.5" />
                         </button>
@@ -431,7 +431,7 @@ export function LibraryView({
                       type="button"
                       onClick={() => onDeleteRecord(item)}
                       title="Delete"
-                      className="p-2 rounded-lg text-slate-500 hover:text-[#FF4545] hover:bg-red-500/10 cursor-pointer"
+                      className="p-2 rounded-lg text-slate-500 hover:text-[#E1364A] hover:bg-red-500/10 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

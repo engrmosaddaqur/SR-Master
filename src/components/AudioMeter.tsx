@@ -11,16 +11,16 @@ export function AudioMeter({ label, level, muted = false, accent = 'teal' }: Aud
   const barColor = muted
     ? 'bg-slate-400/40 dark:bg-slate-600/50'
     : isHot
-      ? 'bg-[#FF4545]'
+      ? 'bg-[#E1364A]'
       : accent === 'indigo'
-        ? 'bg-[#6C63FF]'
-        : 'bg-[#00C9A7]';
+        ? 'bg-[#2563EB]'
+        : 'bg-[#0EA5E9]';
 
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-slate-600 dark:text-[#A3AAB5] truncate">{label}</span>
-        <span className="font-mono tabular-nums text-slate-500 dark:text-[#A3AAB5]">
+        <span className="text-slate-600 dark:text-[#9A9AA3] truncate">{label}</span>
+        <span className="font-mono tabular-nums text-slate-500 dark:text-[#9A9AA3]">
           {muted ? 'Muted' : `${pct}%`}
         </span>
       </div>

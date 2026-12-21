@@ -177,16 +177,16 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+      <section className="rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
         <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-xl bg-[#6C63FF]/15 text-[#6C63FF] flex items-center justify-center shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-[#2563EB]/15 text-[#2563EB] flex items-center justify-center shrink-0">
             <MonitorSmartphone className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-[#F4F5F7]">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-[#F5F5F7]">
               Downloadable APK & EXE Builds (GitHub Actions)
             </h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-[#A3AAB5] max-w-2xl">
+            <p className="mt-1 text-sm text-slate-600 dark:text-[#9A9AA3] max-w-2xl">
               The complete native Android Kotlin project, Windows .NET 8 WPF project, Inno Setup installer, and three GitHub Actions workflows live directly in this repository—ready to compile downloadable <span className="font-mono text-xs">.apk</span> and <span className="font-mono text-xs">.exe</span> installers.
             </p>
           </div>
@@ -196,7 +196,7 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
           type="button"
           disabled={zipping}
           onClick={handleDownloadRepoZip}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
         >
           <FolderArchive className="w-4 h-4" />
           {zipping ? 'Bundling ZIP…' : 'Download Full Repo ZIP'}
@@ -205,53 +205,53 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
 
       {/* Build Targets Overview Cards */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-2.5">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] p-5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 rounded-lg bg-[#00C9A7]/15 text-[#008C74] dark:text-[#00C9A7] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-[#0EA5E9]/15 text-[#008C74] dark:text-[#0EA5E9] flex items-center justify-center">
               <Smartphone className="w-4 h-4" />
             </div>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-[#A3AAB5]">ubuntu-latest</span>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-[#9A9AA3]">ubuntu-latest</span>
           </div>
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Android APK</h3>
-          <p className="text-xs text-slate-600 dark:text-[#A3AAB5]">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F5F5F7]">Android APK</h3>
+          <p className="text-xs text-slate-600 dark:text-[#9A9AA3]">
             Builds with Gradle 8.9, JDK 17, and Android API 35 with optional keystore signing and SHA-256 checksums.
           </p>
-          <div className="pt-1 font-mono text-[11px] text-[#008C74] dark:text-[#00C9A7] truncate">
+          <div className="pt-1 font-mono text-[11px] text-[#008C74] dark:text-[#0EA5E9] truncate">
             SR-Master-v1.0.0-android-*.apk
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-2.5">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] p-5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 rounded-lg bg-[#6C63FF]/15 text-[#6C63FF] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-[#2563EB]/15 text-[#2563EB] flex items-center justify-center">
               <Monitor className="w-4 h-4" />
             </div>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-[#A3AAB5]">windows-latest</span>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-[#9A9AA3]">windows-latest</span>
           </div>
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">Windows Setup & Portable EXE</h3>
-          <p className="text-xs text-slate-600 dark:text-[#A3AAB5]">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F5F5F7]">Windows Setup & Portable EXE</h3>
+          <p className="text-xs text-slate-600 dark:text-[#9A9AA3]">
             Publishes self-contained .NET 8 x64 binaries, compiles the Inno Setup 6 installer, and packages a standalone single-file EXE.
           </p>
-          <div className="pt-1 font-mono text-[11px] text-[#6C63FF] truncate">
+          <div className="pt-1 font-mono text-[11px] text-[#2563EB] truncate">
             SRMaster-Setup-1.0.0.exe · Portable
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-2.5">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] p-5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <div className="w-9 h-9 rounded-lg bg-[#FF4545]/15 text-[#FF4545] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-[#E1364A]/15 text-[#E1364A] flex items-center justify-center">
               <PackageCheck className="w-4 h-4" />
             </div>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-[#A3AAB5]">release.yml</span>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-[#9A9AA3]">release.yml</span>
           </div>
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F4F5F7]">All-in-One GitHub Release</h3>
-          <p className="text-xs text-slate-600 dark:text-[#A3AAB5]">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F5F5F7]">All-in-One GitHub Release</h3>
+          <p className="text-xs text-slate-600 dark:text-[#9A9AA3]">
             Runs Android and Windows builds in parallel and publishes direct downloadable APK & EXE links on your Releases page.
           </p>
           <button
             type="button"
             onClick={copyTagCommand}
-            className="pt-1 inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-700 dark:text-[#F4F5F7] hover:text-[#6C63FF] cursor-pointer"
+            className="pt-1 inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-700 dark:text-[#F5F5F7] hover:text-[#2563EB] cursor-pointer"
           >
             <Copy className="w-3 h-3" />
             git tag v1.0.0 && git push origin v1.0.0
@@ -260,10 +260,10 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
       </section>
 
       {/* Quick GitHub Links Helper + Live Release Downloads */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-5 space-y-4">
+      <section className="rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex-1 min-w-0">
-            <label className="block text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] mb-1.5">
+            <label className="block text-xs font-semibold text-slate-900 dark:text-[#F5F5F7] mb-1.5">
               Direct GitHub Actions & APK / EXE Downloads
             </label>
             <input
@@ -271,7 +271,7 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
               value={repoInput}
               onChange={(e) => setRepoInput(e.target.value)}
               placeholder="owner/repository (e.g. mosaddaq/sr-master)"
-              className="w-full max-w-md rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3.5 py-2 text-xs font-mono text-slate-900 dark:text-[#F4F5F7] focus:outline-none focus:ring-2 focus:ring-[#6C63FF]"
+              className="w-full max-w-md rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] px-3.5 py-2 text-xs font-mono text-slate-900 dark:text-[#F5F5F7] focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
             />
           </div>
 
@@ -282,7 +282,7 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
                   type="button"
                   disabled={checkingRelease}
                   onClick={() => void handleCheckLatestRelease()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00C9A7] hover:bg-[#00B395] text-[#111318] text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-[#1E1E1F] text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${checkingRelease ? 'animate-spin' : ''}`} />
                   {checkingRelease ? 'Checking…' : 'Fetch APK & EXE'}
@@ -291,7 +291,7 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
                   href={`https://github.com/${repoSlug}/actions/workflows/release.yml`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-semibold whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold whitespace-nowrap"
                 >
                   Run Release Build
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -300,7 +300,7 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
                   href={`https://github.com/${repoSlug}/actions/workflows/android-build.yml`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium whitespace-nowrap"
                 >
                   APK Workflow
                   <ExternalLink className="w-3 h-3" />
@@ -309,14 +309,14 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
                   href={`https://github.com/${repoSlug}/actions/workflows/windows-build.yml`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium whitespace-nowrap"
                 >
                   EXE Workflow
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </>
             ) : (
-              <span className="text-xs text-slate-500 dark:text-[#A3AAB5]">
+              <span className="text-xs text-slate-500 dark:text-[#9A9AA3]">
                 Enter your GitHub <span className="font-mono">owner/repo</span> to trigger Actions and fetch direct APK & EXE download links.
               </span>
             )}
@@ -341,16 +341,16 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
         )}
 
         {releaseInfo && (
-          <div className="border-t border-slate-200 dark:border-white/10 pt-4 space-y-3">
+          <div className="border-t border-slate-200 dark:border-[#3A3A3D] pt-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="font-semibold text-slate-900 dark:text-[#F4F5F7]">
-                Latest Release: <span className="font-mono text-[#6C63FF]">{releaseInfo.tag_name}</span>
+              <div className="font-semibold text-slate-900 dark:text-[#F5F5F7]">
+                Latest Release: <span className="font-mono text-[#2563EB]">{releaseInfo.tag_name}</span>
               </div>
               <a
                 href={releaseInfo.html_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-slate-500 dark:text-[#A3AAB5] hover:text-[#6C63FF]"
+                className="inline-flex items-center gap-1 text-slate-500 dark:text-[#9A9AA3] hover:text-[#2563EB]"
               >
                 Open on GitHub
                 <ExternalLink className="w-3 h-3" />
@@ -366,24 +366,24 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
                     href={asset.browser_download_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] hover:border-[#6C63FF] px-3.5 py-2.5 transition-colors"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] hover:border-[#2563EB] px-3.5 py-2.5 transition-colors"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-[#F5F5F7] truncate">
                         {isApk ? (
-                          <Smartphone className="w-3.5 h-3.5 text-[#00C9A7] shrink-0" />
+                          <Smartphone className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
                         ) : isExe ? (
-                          <Monitor className="w-3.5 h-3.5 text-[#6C63FF] shrink-0" />
+                          <Monitor className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                         ) : (
                           <FileCode2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         )}
                         <span className="truncate font-mono">{asset.name}</span>
                       </div>
-                      <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#A3AAB5]">
+                      <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#9A9AA3]">
                         {formatBytes(asset.size)} · {asset.download_count} downloads
                       </div>
                     </div>
-                    <Download className="w-4 h-4 text-[#6C63FF] shrink-0" />
+                    <Download className="w-4 h-4 text-[#2563EB] shrink-0" />
                   </a>
                 );
               })}
@@ -393,7 +393,7 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
       </section>
 
       {/* Platform Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-200/70 dark:bg-[#191D24] border border-slate-200 dark:border-white/10 w-fit">
+      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-200/70 dark:bg-[#262629] border border-slate-200 dark:border-[#3A3A3D] w-fit">
         {(['all', 'github', 'android', 'windows', 'shared', 'docs'] as const).map((plat) => (
           <button
             key={plat}
@@ -401,8 +401,8 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
             onClick={() => setPlatformFilter(plat)}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               platformFilter === plat
-                ? 'bg-white dark:bg-[#222833] text-slate-900 dark:text-[#F4F5F7] shadow-sm'
-                : 'text-slate-600 dark:text-[#A3AAB5] hover:text-slate-900 dark:hover:text-[#F4F5F7]'
+                ? 'bg-white dark:bg-[#323236] text-slate-900 dark:text-[#F5F5F7] shadow-sm'
+                : 'text-slate-600 dark:text-[#9A9AA3] hover:text-slate-900 dark:hover:text-[#F5F5F7]'
             }`}
           >
             {plat === 'all' ? 'All Files' : PLATFORM_LABELS[plat]}
@@ -412,8 +412,8 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
 
       {/* File Explorer + Code Viewer */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-600 dark:text-[#A3AAB5] flex items-center gap-2">
+        <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-[#3A3A3D] text-xs font-semibold text-slate-600 dark:text-[#9A9AA3] flex items-center gap-2">
             <GitBranch className="w-3.5 h-3.5" />
             Repository Files ({visibleFiles.length})
           </div>
@@ -427,15 +427,15 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
                   onClick={() => setSelectedPath(file.path)}
                   className={`w-full px-4 py-3 text-left transition-colors cursor-pointer ${
                     selected
-                      ? 'bg-[#6C63FF]/10 text-[#6C63FF]'
-                      : 'hover:bg-slate-50 dark:hover:bg-[#222833]/70 text-slate-800 dark:text-[#F4F5F7]'
+                      ? 'bg-[#2563EB]/10 text-[#2563EB]'
+                      : 'hover:bg-slate-50 dark:hover:bg-[#323236]/70 text-slate-800 dark:text-[#F5F5F7]'
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
                     <span className="font-mono text-xs truncate">{file.path}</span>
                   </div>
-                  <div className="mt-1 text-[11px] text-slate-500 dark:text-[#A3AAB5] truncate">
+                  <div className="mt-1 text-[11px] text-slate-500 dark:text-[#9A9AA3] truncate">
                     {PLATFORM_LABELS[file.platform]}
                   </div>
                 </button>
@@ -444,13 +444,13 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
           </div>
         </div>
 
-        <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#3A3A3D] flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="font-mono text-xs font-semibold text-slate-900 dark:text-[#F4F5F7] truncate">
+              <div className="font-mono text-xs font-semibold text-slate-900 dark:text-[#F5F5F7] truncate">
                 {activeFile.path}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-[#A3AAB5] mt-0.5">
+              <div className="text-[11px] text-slate-500 dark:text-[#9A9AA3] mt-0.5">
                 {activeFile.description}
               </div>
             </div>
@@ -458,15 +458,15 @@ export function BlueprintsView({ onNotice, onError }: BlueprintsViewProps) {
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#222833] dark:hover:bg-[#2A3240] text-slate-800 dark:text-[#F4F5F7] text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium cursor-pointer"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[#00C9A7]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-3.5 h-3.5 text-[#0EA5E9]" /> : <Copy className="w-3.5 h-3.5" />}
                 {copied ? 'Copied' : 'Copy'}
               </button>
               <button
                 type="button"
                 onClick={handleDownloadFile}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6C63FF] hover:bg-[#5B52EE] text-white text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 Save File
