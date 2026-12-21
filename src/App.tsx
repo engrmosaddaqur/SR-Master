@@ -310,10 +310,12 @@ export default function App() {
 
   const confirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
-    const name = deleteTarget.name;
+    const { id, name } = deleteTarget;
     try {
-      await deleteMediaRecord(deleteTarget.id);
+      await deleteMediaRecord(id);
       setDeleteTarget(null);
+      setPreviewRecord((prev) => (prev && prev.id === id ? null : prev));
+      setToolsRecordId((prev) => (prev === id ? null : prev));
       await refreshLibrary();
       onNotice(`Deleted "${name}".`);
     } catch {
@@ -359,9 +361,12 @@ export default function App() {
   const handleBatchDelete = useCallback(
     async (ids: string[]) => {
       try {
+        const idSet = new Set(ids);
         for (const id of ids) {
           await deleteMediaRecord(id);
         }
+        setPreviewRecord((prev) => (prev && idSet.has(prev.id) ? null : prev));
+        setToolsRecordId((prev) => (prev && idSet.has(prev) ? null : prev));
         await refreshLibrary();
         onNotice(`Deleted ${ids.length} item${ids.length === 1 ? '' : 's'} from your library.`);
       } catch {
@@ -431,16 +436,23 @@ export default function App() {
       let imported = 0;
       for (const file of Array.from(files)) {
         try {
-          const isVideo = file.type.startsWith('video/');
-          const isAudio = file.type.startsWith('audio/');
-          const isImage = file.type.startsWith('image/');
+          const dotIdx = file.name.lastIndexOf('.');
+          const baseName = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
+          const rawExt = dotIdx > 0 ? file.name.slice(dotIdx + 1).toLowerCase() : '';
+          const isVideo =
+            file.type.startsWith('video/') ||
+            (!file.type && ['mp4', 'webm', 'mkv', 'avi', 'mov', 'm4v', 'ogv'].includes(rawExt));
+          const isAudio =
+            file.type.startsWith('audio/') ||
+            (!file.type && ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac', 'opus'].includes(rawExt));
+          const isImage =
+            file.type.startsWith('image/') ||
+            (!file.type && ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(rawExt));
           if (!isVideo && !isAudio && !isImage) {
             onError(`Skipped unsupported file "${file.name}".`);
             continue;
           }
-          const dotIdx = file.name.lastIndexOf('.');
-          const baseName = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
-          const ext = dotIdx > 0 ? file.name.slice(dotIdx + 1).toLowerCase() : isVideo ? 'mp4' : isAudio ? 'mp3' : 'png';
+          const ext = rawExt || (isVideo ? 'mp4' : isAudio ? 'mp3' : 'png');
 
           let thumb = '';
           let width = 0;

@@ -40,7 +40,11 @@ export class StudioAudioMixer {
     }
 
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new AudioCtx({ sampleRate: options.sampleRate || 48000 });
+    try {
+      this.ctx = new AudioCtx({ sampleRate: options.sampleRate || 48000 });
+    } catch {
+      this.ctx = new AudioCtx();
+    }
     this.destination = this.ctx.createMediaStreamDestination();
     this.mixAnalyser = this.ctx.createAnalyser();
     this.mixAnalyser.fftSize = 256;

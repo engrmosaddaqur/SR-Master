@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private Rect? _selectedRegion;
     private bool _videoListOpen;
     private bool _settingsOpen;
+    private bool _isStarting;
 
     private static readonly Geometry SpeakerOnGeo = Geometry.Parse(
         "M4,9 L8,9 L13,5 L13,19 L8,15 L4,15 Z M16.5,8.5 C18,10 18,14 16.5,15.5 M19,6 C21.5,9 21.5,15 19,18");
@@ -63,19 +64,27 @@ public partial class MainWindow : Window
             onOpenStudio: () => Dispatcher.Invoke(RestoreMainBar),
             onToolsVisibilityChanged: open => Dispatcher.Invoke(() => UpdateDrawCardVisual(open)));
 
-        _engine.TimerTick += elapsed => Dispatcher.Invoke(() =>
+        _engine.TimerTick += elapsed =>
         {
-            var ts = elapsed.ToString(@"hh\:mm\:ss");
-            TimerText.Text = ts;
-            StatusTagText.Text = (_engine.IsPaused ? "PAUSED " : "REC ") + ts;
-            _floating.UpdateTimer(elapsed);
-        });
-        _engine.StatusChanged += status => Dispatcher.Invoke(() =>
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                var ts = elapsed.ToString(@"hh\:mm\:ss");
+                TimerText.Text = ts;
+                StatusTagText.Text = (_engine.IsPaused ? "PAUSED " : "REC ") + ts;
+                _floating.UpdateTimer(elapsed);
+            });
+        };
+        _engine.StatusChanged += status =>
         {
-            if (!_engine.IsRecording)
-                StatusTagText.Text = status == "Saved" ? "Saved!" : "";
-            UpdateRecordingUi();
-        });
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!_engine.IsRecording)
+                    StatusTagText.Text = status == "Saved" ? "Saved!" : status.StartsWith("Error:") ? status : "";
+                UpdateRecordingUi();
+            });
+        };
 
         SyncAllUi();
         RefreshVideoList();
@@ -105,6 +114,11 @@ public partial class MainWindow : Window
             }
         }
         catch { _settings = new AppSettings(); }
+
+        if (_settings.ResolutionHeight is not (720 or 1080 or 1440))
+            _settings.ResolutionHeight = 1080;
+        if (_settings.FrameRate is not (15 or 24 or 30))
+            _settings.FrameRate = 30;
     }
 
     private void SaveSettings()
@@ -120,8 +134,10 @@ public partial class MainWindow : Window
 
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed)
-            DragMove();
+        if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
+        {
+            try { DragMove(); } catch { }
+        }
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -254,62 +270,88 @@ public partial class MainWindow : Window
 
     private async void RecBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_isStarting) return;
         if (_engine.IsRecording)
         {
             StopRecording();
             return;
         }
 
-        var (w, h) = _settings.ResolutionHeight switch
+        _isStarting = true;
+        try
         {
-            720 => (1280, 720),
-            1440 => (2560, 1440),
-            _ => (1920, 1080)
-        };
+            var (w, h) = _settings.ResolutionHeight switch
+            {
+                720 => (1280, 720),
+                1440 => (2560, 1440),
+                _ => (1920, 1080)
+            };
 
-        var options = new RecordingOptions(
-            Width: w,
-            Height: h,
-            FrameRate: _settings.FrameRate,
-            VideoBitrateBps: 10_000_000,
-            OutputDirectory: GraphicsCaptureEngine.DefaultOutputDirectory,
-            CaptureSystemAudio: _settings.CaptureSystem,
-            CaptureMicrophone: _settings.CaptureMic,
-            MicDeviceName: null,
-            ShowCursor: _settings.ShowCursor,
-            RegionLeft: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Left : null,
-            RegionTop: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Top : null,
-            RegionWidth: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Width : null,
-            RegionHeight: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Height : null);
+            var options = new RecordingOptions(
+                Width: w,
+                Height: h,
+                FrameRate: _settings.FrameRate,
+                VideoBitrateBps: 10_000_000,
+                OutputDirectory: GraphicsCaptureEngine.DefaultOutputDirectory,
+                CaptureSystemAudio: _settings.CaptureSystem,
+                CaptureMicrophone: _settings.CaptureMic,
+                MicDeviceName: null,
+                ShowCursor: _settings.ShowCursor,
+                RegionLeft: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Left : null,
+                RegionTop: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Top : null,
+                RegionWidth: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Width : null,
+                RegionHeight: _selectedRegion.HasValue ? (int)_selectedRegion.Value.Height : null);
 
-        TimerText.Text = "00:00:00";
+            TimerText.Text = "00:00:00";
 
-        if (_settings.AutoMinimize)
-        {
-            WindowState = WindowState.Minimized;
-            await Task.Delay(220);
+            if (_settings.AutoMinimize)
+            {
+                WindowState = WindowState.Minimized;
+                await Task.Delay(220);
+            }
+
+            _floating.ShowBubble();
+            if (_settings.AutoShowTools)
+                _floating.OpenTools();
+
+            await _engine.StartAsync(options);
+            UpdateRecordingUi();
         }
-
-        _floating.ShowBubble();
-        if (_settings.AutoShowTools)
-            _floating.OpenTools();
-
-        await _engine.StartAsync(options);
-        UpdateRecordingUi();
+        catch (Exception ex)
+        {
+            RestoreMainBar();
+            MessageBox.Show($"Could not start recording:\n\n{ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _isStarting = false;
+        }
     }
 
     private async void StartAudioOnly_Click(object sender, RoutedEventArgs e)
     {
-        if (_engine.IsRecording) return;
-        var options = new RecordingOptions(
-            Width: 1920, Height: 1080, FrameRate: 30, VideoBitrateBps: 10_000_000,
-            OutputDirectory: GraphicsCaptureEngine.DefaultOutputDirectory,
-            CaptureSystemAudio: _settings.CaptureSystem,
-            CaptureMicrophone: _settings.CaptureMic,
-            MicDeviceName: null, ShowCursor: false);
-        await _engine.StartAudioOnlyAsync(options);
-        StatusTagText.Text = "REC AUDIO";
-        UpdateRecordingUi();
+        if (_isStarting || _engine.IsRecording) return;
+        _isStarting = true;
+        try
+        {
+            var options = new RecordingOptions(
+                Width: 1920, Height: 1080, FrameRate: 30, VideoBitrateBps: 10_000_000,
+                OutputDirectory: GraphicsCaptureEngine.DefaultOutputDirectory,
+                CaptureSystemAudio: _settings.CaptureSystem,
+                CaptureMicrophone: _settings.CaptureMic,
+                MicDeviceName: null, ShowCursor: false);
+            await _engine.StartAudioOnlyAsync(options);
+            StatusTagText.Text = "REC AUDIO";
+            UpdateRecordingUi();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not start audio recording:\n\n{ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _isStarting = false;
+        }
     }
 
     private void TogglePauseResume()
@@ -348,8 +390,15 @@ public partial class MainWindow : Window
     {
         try
         {
-            var path = GraphicsCaptureEngine.CaptureScreenshotPng(GraphicsCaptureEngine.DefaultScreenshotDirectory);
-            StatusTagText.Text = $"Shot saved!";
+            System.Drawing.Rectangle? region = _selectedRegion.HasValue
+                ? new System.Drawing.Rectangle(
+                    (int)_selectedRegion.Value.Left,
+                    (int)_selectedRegion.Value.Top,
+                    (int)_selectedRegion.Value.Width,
+                    (int)_selectedRegion.Value.Height)
+                : null;
+            var path = GraphicsCaptureEngine.CaptureScreenshotPng(GraphicsCaptureEngine.DefaultScreenshotDirectory, region);
+            StatusTagText.Text = $"Saved {Path.GetFileName(path)}";
             RefreshVideoList();
         }
         catch (Exception ex)

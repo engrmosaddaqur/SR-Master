@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using SRMaster.Overlay;
 
 namespace SRMaster.Overlay;
 
@@ -95,13 +94,18 @@ public sealed class RegionSelectorWindow : Window
             NativeMethods.ExcludeFromCapture(this);
         };
 
+        Loaded += (_, _) =>
+        {
+            Activate();
+            Focus();
+        };
+
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
             {
                 SelectedPhysicalBounds = null;
                 DialogResult = false;
-                Close();
             }
         };
 
@@ -164,7 +168,6 @@ public sealed class RegionSelectorWindow : Window
                 SelectedPhysicalBounds = null;
                 DialogResult = false;
             }
-            Close();
         };
     }
 }

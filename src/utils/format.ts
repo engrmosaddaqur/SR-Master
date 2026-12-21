@@ -142,13 +142,13 @@ export function matchesHotkey(e: KeyboardEvent, combo: string): boolean {
   );
 }
 
-export function loadSettings(): AppSettings {
+export function loadSettings(): AppSettings | null {
   try {
     const raw = localStorage.getItem('sr_master_settings_v1');
-    if (!raw) return null as unknown as AppSettings;
+    if (!raw) return null;
     return JSON.parse(raw) as AppSettings;
   } catch {
-    return null as unknown as AppSettings;
+    return null;
   }
 }
 

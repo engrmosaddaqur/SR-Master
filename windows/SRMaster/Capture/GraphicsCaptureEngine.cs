@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -51,6 +52,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
     private bool _isPaused;
     private bool _isAudioOnly;
     private readonly object _audioLock = new();
+    private readonly object _stopLock = new();
 
     public event Action<TimeSpan>? TimerTick;
     public event Action<string>? StatusChanged;
@@ -226,53 +228,63 @@ public sealed class GraphicsCaptureEngine : IDisposable
 
     public string? Stop()
     {
-        if (!_isRecording) return null;
-        _isRecording = false;
-        _isPaused = false;
-        _cts?.Cancel();
-
-        try { _captureTask?.Wait(TimeSpan.FromSeconds(5)); } catch { }
-
-        try { _systemAudioCapture?.StopRecording(); } catch { }
-        try { _micCapture?.StopRecording(); } catch { }
-
-        lock (_audioLock)
+        lock (_stopLock)
         {
-            _systemAudioWriter?.Dispose();
-            _systemAudioWriter = null;
-            _micWriter?.Dispose();
-            _micWriter = null;
-        }
+            if (!_isRecording) return null;
+            _isRecording = false;
+            _isPaused = false;
+            _cts?.Cancel();
 
-        _systemAudioCapture?.Dispose();
-        _systemAudioCapture = null;
-        _micCapture?.Dispose();
-        _micCapture = null;
+            try { _captureTask?.Wait(TimeSpan.FromSeconds(5)); } catch { }
+            _captureTask = null;
 
-        // Clean up empty audio files if hardware produced zero bytes
-        RemoveIfEmpty(_currentMicPath);
-        RemoveIfEmpty(_currentSystemPath);
+            try { _systemAudioCapture?.StopRecording(); } catch { }
+            try { _micCapture?.StopRecording(); } catch { }
 
-        if (_isAudioOnly && _currentPrimaryPath != null && !File.Exists(_currentPrimaryPath))
-        {
-            if (_currentSystemPath != null && File.Exists(_currentSystemPath))
-                _currentPrimaryPath = _currentSystemPath;
-            else if (_currentMicPath != null && File.Exists(_currentMicPath))
-                _currentPrimaryPath = _currentMicPath;
-            else
+            lock (_audioLock)
+            {
+                _systemAudioWriter?.Dispose();
+                _systemAudioWriter = null;
+                _micWriter?.Dispose();
+                _micWriter = null;
+            }
+
+            _systemAudioCapture?.Dispose();
+            _systemAudioCapture = null;
+            _micCapture?.Dispose();
+            _micCapture = null;
+
+            // Clean up empty audio/video files if hardware produced zero bytes or frames
+            RemoveIfEmpty(_currentMicPath, 44);
+            RemoveIfEmpty(_currentSystemPath, 44);
+            if (!_isAudioOnly)
+                RemoveIfEmpty(_currentPrimaryPath, 256);
+
+            if (_isAudioOnly && _currentPrimaryPath != null && !File.Exists(_currentPrimaryPath))
+            {
+                if (_currentSystemPath != null && File.Exists(_currentSystemPath))
+                    _currentPrimaryPath = _currentSystemPath;
+                else if (_currentMicPath != null && File.Exists(_currentMicPath))
+                    _currentPrimaryPath = _currentMicPath;
+                else
+                    _currentPrimaryPath = null;
+            }
+            else if (_currentPrimaryPath != null && !File.Exists(_currentPrimaryPath))
+            {
                 _currentPrimaryPath = null;
-        }
+            }
 
-        _isAudioOnly = false;
-        StatusChanged?.Invoke(_currentPrimaryPath != null ? "Saved" : "Ready");
-        return _currentPrimaryPath;
+            _isAudioOnly = false;
+            StatusChanged?.Invoke(_currentPrimaryPath != null ? "Saved" : "Ready");
+            return _currentPrimaryPath;
+        }
     }
 
-    private static void RemoveIfEmpty(string? path)
+    private static void RemoveIfEmpty(string? path, long minBytes = 44)
     {
         try
         {
-            if (!string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length <= 44)
+            if (!string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length <= minBytes)
                 File.Delete(path);
         }
         catch { }
@@ -323,93 +335,138 @@ public sealed class GraphicsCaptureEngine : IDisposable
         var indexEntries = new List<(uint Offset, uint Size)>();
         uint frameCount = 0;
         var activeElapsed = TimeSpan.Zero;
+        var wallClock = Stopwatch.StartNew();
+        var lastTick = wallClock.Elapsed;
+        int consecutiveErrors = 0;
+        string? fatalError = null;
 
-        using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-        using var bw = new BinaryWriter(fs, Encoding.ASCII, leaveOpen: true);
-
-        WriteAviHeader(bw, outWidth, outHeight, fps, 0, 0, 0);
-        long moviListSizePos = fs.Position - 8;
-        long moviDataStart = fs.Position - 4;
-
-        using var srcBmp = new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
-        using var srcGfx = Graphics.FromImage(srcBmp);
-        using var dstBmp = needsScale ? new Bitmap(outWidth, outHeight, PixelFormat.Format24bppRgb) : null;
-        using var dstGfx = dstBmp != null ? Graphics.FromImage(dstBmp) : null;
-        if (dstGfx != null)
+        try
         {
-            dstGfx.InterpolationMode = InterpolationMode.Bilinear;
-            dstGfx.CompositingQuality = CompositingQuality.HighSpeed;
-        }
-        using var ms = new MemoryStream();
+            using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read);
+            using var bw = new BinaryWriter(fs, Encoding.ASCII, leaveOpen: true);
 
-        while (!token.IsCancellationRequested)
-        {
-            var tickStart = DateTime.UtcNow;
-            if (!_isPaused)
+            WriteAviHeader(bw, outWidth, outHeight, fps, 0, 0, 0);
+            long moviListSizePos = fs.Position - 8;
+            long moviDataStart = fs.Position - 4;
+
+            using var srcBmp = new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
+            using var srcGfx = Graphics.FromImage(srcBmp);
+            using var dstBmp = needsScale ? new Bitmap(outWidth, outHeight, PixelFormat.Format24bppRgb) : null;
+            using var dstGfx = dstBmp != null ? Graphics.FromImage(dstBmp) : null;
+            if (dstGfx != null)
             {
-                srcGfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(srcW, srcH), CopyPixelOperation.SourceCopy);
-                if (showCursor)
-                {
-                    DrawMouseCursor(srcGfx, bounds.Left, bounds.Top);
-                }
-
-                Bitmap target = srcBmp;
-                if (dstBmp != null && dstGfx != null)
-                {
-                    dstGfx.DrawImage(srcBmp, 0, 0, outWidth, outHeight);
-                    target = dstBmp;
-                }
-
-                ms.SetLength(0);
-                target.Save(ms, jpegCodec, encParams);
-                var jpegBytes = ms.ToArray();
-
-                // Stay safely within 32-bit RIFF/AVI size limit (~1.95 GB)
-                if (fs.Position + jpegBytes.Length + (indexEntries.Count * 16L) > 1_950_000_000L)
-                {
-                    break;
-                }
-
-                uint offset = (uint)(fs.Position - moviDataStart);
-                bw.Write(Encoding.ASCII.GetBytes("00dc"));
-                bw.Write((uint)jpegBytes.Length);
-                bw.Write(jpegBytes);
-                if ((jpegBytes.Length & 1) == 1)
-                {
-                    bw.Write((byte)0);
-                }
-                indexEntries.Add((offset, (uint)jpegBytes.Length));
-                frameCount++;
-                activeElapsed += frameDelay;
-                TimerTick?.Invoke(activeElapsed);
+                dstGfx.InterpolationMode = InterpolationMode.Bilinear;
+                dstGfx.CompositingQuality = CompositingQuality.HighSpeed;
             }
+            using var ms = new MemoryStream();
 
-            var remaining = frameDelay - (DateTime.UtcNow - tickStart);
-            if (remaining > TimeSpan.Zero)
+            try
             {
-                try { Task.Delay(remaining, token).Wait(token); } catch (OperationCanceledException) { break; }
+                while (!token.IsCancellationRequested)
+                {
+                    var frameStart = wallClock.Elapsed;
+                    var delta = frameStart - lastTick;
+                    lastTick = frameStart;
+
+                    if (!_isPaused)
+                    {
+                        try
+                        {
+                            srcGfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(srcW, srcH), CopyPixelOperation.SourceCopy);
+                            consecutiveErrors = 0;
+                        }
+                        catch (Exception ex)
+                        {
+                            consecutiveErrors++;
+                            if (consecutiveErrors >= 10)
+                            {
+                                fatalError = ex.Message;
+                                break;
+                            }
+                            try { Task.Delay(frameDelay, token).Wait(token); } catch (OperationCanceledException) { break; }
+                            continue;
+                        }
+
+                        if (showCursor)
+                        {
+                            DrawMouseCursor(srcGfx, bounds.Left, bounds.Top);
+                        }
+
+                        Bitmap target = srcBmp;
+                        if (dstBmp != null && dstGfx != null)
+                        {
+                            dstGfx.DrawImage(srcBmp, 0, 0, outWidth, outHeight);
+                            target = dstBmp;
+                        }
+
+                        ms.SetLength(0);
+                        target.Save(ms, jpegCodec, encParams);
+                        var jpegBytes = ms.ToArray();
+
+                        // Stay safely within 32-bit RIFF/AVI size limit (~1.95 GB)
+                        if (fs.Position + jpegBytes.Length + (indexEntries.Count * 16L) > 1_950_000_000L)
+                        {
+                            break;
+                        }
+
+                        uint offset = (uint)(fs.Position - moviDataStart);
+                        bw.Write(Encoding.ASCII.GetBytes("00dc"));
+                        bw.Write((uint)jpegBytes.Length);
+                        bw.Write(jpegBytes);
+                        if ((jpegBytes.Length & 1) == 1)
+                        {
+                            bw.Write((byte)0);
+                        }
+                        indexEntries.Add((offset, (uint)jpegBytes.Length));
+                        frameCount++;
+                        activeElapsed += delta;
+                        TimerTick?.Invoke(activeElapsed);
+                    }
+
+                    var remaining = frameDelay - (wallClock.Elapsed - frameStart);
+                    if (remaining > TimeSpan.Zero)
+                    {
+                        try { Task.Delay(remaining, token).Wait(token); } catch (OperationCanceledException) { break; }
+                    }
+                }
+            }
+            finally
+            {
+                if (frameCount > 0)
+                {
+                    long moviEnd = fs.Position;
+                    uint moviListSize = (uint)(moviEnd - moviDataStart);
+
+                    // Write idx1 chunk for seeking support in VLC / Windows Media Player
+                    bw.Write(Encoding.ASCII.GetBytes("idx1"));
+                    bw.Write((uint)(indexEntries.Count * 16));
+                    foreach (var (offset, size) in indexEntries)
+                    {
+                        bw.Write(Encoding.ASCII.GetBytes("00dc"));
+                        bw.Write(0x10u); // AVIIF_KEYFRAME
+                        bw.Write(offset);
+                        bw.Write(size);
+                    }
+
+                    uint totalFileSize = (uint)(fs.Position - 8);
+                    fs.Seek(0, SeekOrigin.Begin);
+                    WriteAviHeader(bw, outWidth, outHeight, fps, frameCount, totalFileSize, moviListSize);
+                    fs.Seek(moviListSizePos, SeekOrigin.Begin);
+                    bw.Write(moviListSize);
+                }
             }
         }
-
-        long moviEnd = fs.Position;
-        uint moviListSize = (uint)(moviEnd - moviDataStart);
-
-        // Write idx1 chunk for seeking support in VLC / Windows Media Player
-        bw.Write(Encoding.ASCII.GetBytes("idx1"));
-        bw.Write((uint)(indexEntries.Count * 16));
-        foreach (var (offset, size) in indexEntries)
+        catch (Exception ex)
         {
-            bw.Write(Encoding.ASCII.GetBytes("00dc"));
-            bw.Write(0x10u); // AVIIF_KEYFRAME
-            bw.Write(offset);
-            bw.Write(size);
+            fatalError ??= ex.Message;
         }
 
-        uint totalFileSize = (uint)(fs.Position - 8);
-        fs.Seek(0, SeekOrigin.Begin);
-        WriteAviHeader(bw, outWidth, outHeight, fps, frameCount, totalFileSize, moviListSize);
-        fs.Seek(moviListSizePos, SeekOrigin.Begin);
-        bw.Write(moviListSize);
+        if (fatalError != null)
+        {
+            _isRecording = false;
+            _isPaused = false;
+            StatusChanged?.Invoke($"Error: {fatalError}");
+        }
     }
 
     private static void DrawMouseCursor(Graphics gfx, int originX, int originY)

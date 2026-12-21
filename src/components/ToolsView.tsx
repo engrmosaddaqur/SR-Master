@@ -63,7 +63,9 @@ export function ToolsView({
   }, [initialRecordId]);
 
   useEffect(() => {
-    if (!selectedId && videoRecords.length > 0) {
+    if (videoRecords.length === 0) {
+      if (selectedId) setSelectedId('');
+    } else if (!selectedId || !videoRecords.some((r) => r.id === selectedId)) {
       setSelectedId(videoRecords[0].id);
     }
   }, [selectedId, videoRecords]);

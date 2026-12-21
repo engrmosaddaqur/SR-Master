@@ -175,8 +175,19 @@ export async function captureOneShotScreenshot(
   video.srcObject = stream;
 
   try {
-    await video.play();
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise<void>((resolve) => {
+      if (video.readyState >= 2) {
+        resolve();
+        return;
+      }
+      const timer = window.setTimeout(() => resolve(), 1500);
+      video.onloadeddata = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    await video.play().catch(() => {});
+    await new Promise((r) => setTimeout(r, 120));
     const frame = captureFrameFromElement(video, format, quality);
     const blob = await frame.blob;
     return {
@@ -228,10 +239,15 @@ export async function processVideoExport(options: {
     URL.revokeObjectURL(url);
   };
 
-  await new Promise<void>((resolve, reject) => {
-    video.onloadedmetadata = () => resolve();
-    video.onerror = () => reject(new Error('Could not decode the selected video file.'));
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error('Could not decode the selected video file.'));
+    });
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
 
   const srcW = video.videoWidth || 1280;
   const srcH = video.videoHeight || 720;
@@ -264,7 +280,11 @@ export async function processVideoExport(options: {
 
   video.currentTime = safeStart;
   await new Promise<void>((resolve) => {
-    video.onseeked = () => resolve();
+    const timer = window.setTimeout(() => resolve(), 2500);
+    video.onseeked = () => {
+      clearTimeout(timer);
+      resolve();
+    };
   });
 
   ctx.drawImage(video, 0, 0, outW, outH);
@@ -316,6 +336,16 @@ export async function processVideoExport(options: {
   return new Promise((resolve, reject) => {
     let rafId = 0;
     let stopped = false;
+    let aborted = false;
+
+    const releaseResources = () => {
+      canvasStream.getTracks().forEach((t) => t.stop());
+      cleanup();
+      if (audioCtx) {
+        void audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+    };
 
     const finishStop = () => {
       if (stopped) return;
@@ -328,19 +358,21 @@ export async function processVideoExport(options: {
     };
 
     const onAbort = () => {
+      if (aborted) return;
+      aborted = true;
+      recorder.onstop = null;
+      recorder.onerror = null;
       finishStop();
-      cleanup();
-      if (audioCtx) void audioCtx.close().catch(() => {});
+      releaseResources();
       reject(new Error('Export cancelled.'));
     };
 
     signal?.addEventListener('abort', onAbort, { once: true });
 
     recorder.onstop = () => {
+      if (aborted) return;
       signal?.removeEventListener('abort', onAbort);
-      canvasStream.getTracks().forEach((t) => t.stop());
-      cleanup();
-      if (audioCtx) void audioCtx.close().catch(() => {});
+      releaseResources();
       const finalMime = recorder.mimeType || codec.mimeType || 'video/webm';
       const blob = new Blob(chunks, { type: finalMime });
       const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
@@ -349,9 +381,11 @@ export async function processVideoExport(options: {
     };
 
     recorder.onerror = () => {
+      if (aborted) return;
+      aborted = true;
+      signal?.removeEventListener('abort', onAbort);
       finishStop();
-      cleanup();
-      if (audioCtx) void audioCtx.close().catch(() => {});
+      releaseResources();
       reject(new Error('Encoder error during video export.'));
     };
 

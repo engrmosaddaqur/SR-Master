@@ -136,8 +136,10 @@ public sealed class FloatingControlController : IDisposable
         _toolbarWindow?.Hide();
         if (_annotationWindow != null)
         {
+            if (_annotationWindow.IsWhiteboardActive)
+                _annotationWindow.ToggleWhiteboard();
             _annotationWindow.SetTool(OverlayTool.Pointer);
-            if (!_annotationWindow.HasDrawings && !_annotationWindow.IsWhiteboardActive)
+            if (!_annotationWindow.HasDrawings)
             {
                 _annotationWindow.Hide();
             }
@@ -181,9 +183,11 @@ public sealed class FloatingControlController : IDisposable
     public void ClearDrawingsAndHide()
     {
         HideColorPopup();
+        _activeTool = OverlayTool.Pointer;
         _annotationWindow?.ClearAll();
         if (_annotationWindow != null && _annotationWindow.IsWhiteboardActive)
             _annotationWindow.ToggleWhiteboard();
+        _annotationWindow?.SetTool(OverlayTool.Pointer);
         _annotationWindow?.Hide();
         _toolbarWindow?.Hide();
         _bubbleWindow?.Hide();
@@ -477,15 +481,20 @@ public sealed class FloatingControlController : IDisposable
         }
         if (_colorPopupWindow == null) BuildColorPopupWindow();
 
-        var anchorTopLeft = anchor.PointToScreen(new Point(0, 0));
-        var dpi = VisualTreeHelper.GetDpi(anchor);
-        double ax = anchorTopLeft.X / dpi.DpiScaleX;
-        double ay = anchorTopLeft.Y / dpi.DpiScaleY;
+        try
+        {
+            var anchorTopLeft = anchor.PointToScreen(new Point(0, 0));
+            var dpi = VisualTreeHelper.GetDpi(anchor);
+            var area = SystemParameters.WorkArea;
+            double ax = anchorTopLeft.X / dpi.DpiScaleX;
+            double ay = anchorTopLeft.Y / dpi.DpiScaleY;
 
-        _colorPopupWindow!.Left = ax - 196;
-        _colorPopupWindow.Top = ay - 4;
-        _colorPopupWindow.Show();
-        _isColorPopupOpen = true;
+            _colorPopupWindow!.Left = Math.Clamp(ax - 196, area.Left + 8, area.Right - 204);
+            _colorPopupWindow.Top = Math.Clamp(ay - 4, area.Top + 8, area.Bottom - 46);
+            _colorPopupWindow.Show();
+            _isColorPopupOpen = true;
+        }
+        catch { }
     }
 
     private void HideColorPopup()

@@ -150,12 +150,50 @@
         </Style>
 
         <!-- Dark Minimal Context Menu Style -->
+        <Style x:Key="DarkMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#F5F5F7" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#323238" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DarkMenu" TargetType="ContextMenu">
             <Setter Property="Background" Value="#232326" />
             <Setter Property="BorderBrush" Value="#3A3A3D" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Foreground" Value="#F5F5F7" />
             <Setter Property="Padding" Value="4" />
+            <Setter Property="HasDropShadow" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
@@ -191,13 +229,13 @@
                                   Width="14" Height="14" Stretch="Uniform" Stroke="#D4D4D8" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                             <Button.ContextMenu>
                                 <ContextMenu Style="{StaticResource DarkMenu}">
-                                    <MenuItem Header="Audio Only (WAV)" Click="StartAudioOnly_Click" Foreground="#F5F5F7" />
-                                    <MenuItem Header="Clean Screenshot (PNG)" Click="Screenshot_Click" Foreground="#F5F5F7" />
-                                    <MenuItem Header="Toggle Drawing Toolbar" Click="ToggleDrawTools_Click" Foreground="#F5F5F7" />
-                                    <MenuItem Header="Show Floating Bubble" Click="ShowBubble_Click" Foreground="#F5F5F7" />
-                                    <Separator Background="#3A3A3D" />
-                                    <MenuItem Header="Open Videos Folder" Click="OpenFolder_Click" Foreground="#F5F5F7" />
-                                    <MenuItem Header="Open Screenshots Folder" Click="OpenShotsFolder_Click" Foreground="#F5F5F7" />
+                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Audio Only (WAV)" Click="StartAudioOnly_Click" />
+                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Clean Screenshot (PNG)" Click="Screenshot_Click" />
+                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Drawing Toolbar" Click="ToggleDrawTools_Click" />
+                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Show Floating Bubble" Click="ShowBubble_Click" />
+                                    <Separator Background="#3A3A3D" Margin="4,3" />
+                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Open Videos Folder" Click="OpenFolder_Click" />
+                                    <MenuItem Style="{StaticResource DarkMenuItem}" Header="Open Screenshots Folder" Click="OpenShotsFolder_Click" />
                                 </ContextMenu>
                             </Button.ContextMenu>
                         </Button>
@@ -235,10 +273,10 @@
                     </StackPanel>
                     <Button.ContextMenu>
                         <ContextMenu Style="{StaticResource DarkMenu}">
-                            <MenuItem Header="Full Screen" Click="ModeFullScreen_Click" Foreground="#F5F5F7" />
-                            <MenuItem Header="Select Region..." Click="ModeSelectRegion_Click" Foreground="#F5F5F7" />
-                            <Separator Background="#3A3A3D" />
-                            <MenuItem Header="Instant Screenshot (PNG)" Click="Screenshot_Click" Foreground="#F5F5F7" />
+                            <MenuItem Style="{StaticResource DarkMenuItem}" Header="Full Screen" Click="ModeFullScreen_Click" />
+                            <MenuItem Style="{StaticResource DarkMenuItem}" Header="Select Region..." Click="ModeSelectRegion_Click" />
+                            <Separator Background="#3A3A3D" Margin="4,3" />
+                            <MenuItem Style="{StaticResource DarkMenuItem}" Header="Instant Screenshot (PNG)" Click="Screenshot_Click" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>

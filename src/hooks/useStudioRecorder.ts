@@ -72,6 +72,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const micStreamRef = useRef<MediaStream | null>(null);
   const testMicStreamRef = useRef<MediaStream | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
+  const canvasStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const mixerRef = useRef<StudioAudioMixer>(new StudioAudioMixer());
@@ -459,6 +460,10 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     if (micStreamRef.current) {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
+    }
+    if (canvasStreamRef.current) {
+      canvasStreamRef.current.getTracks().forEach((t) => t.stop());
+      canvasStreamRef.current = null;
     }
     if (hiddenScreenVideoRef.current) {
       hiddenScreenVideoRef.current.srcObject = null;
@@ -996,9 +1001,14 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
 
       const beginActualRecording = () => {
         if (!screenStreamRef.current) return;
-        const vidTracks = previewCanvasRef.current
-          ? previewCanvasRef.current.captureStream(capFps).getVideoTracks()
-          : [videoTrack];
+        let vidTracks: MediaStreamTrack[];
+        if (previewCanvasRef.current) {
+          const cs = previewCanvasRef.current.captureStream(capFps);
+          canvasStreamRef.current = cs;
+          vidTracks = cs.getVideoTracks();
+        } else {
+          vidTracks = [videoTrack];
+        }
         const audioTracks = mixedAudioStream ? mixedAudioStream.getAudioTracks() : [];
         const combined = new MediaStream([...vidTracks, ...audioTracks]);
 
