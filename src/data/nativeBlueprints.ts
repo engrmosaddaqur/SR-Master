@@ -34,6 +34,8 @@ import androidIcStop from '../../android/app/src/main/res/drawable/ic_stop.xml?r
 import androidIcShare from '../../android/app/src/main/res/drawable/ic_share.xml?raw';
 import androidIcDelete from '../../android/app/src/main/res/drawable/ic_delete.xml?raw';
 import androidIcDraw from '../../android/app/src/main/res/drawable/ic_draw.xml?raw';
+import androidIcList from '../../android/app/src/main/res/drawable/ic_list.xml?raw';
+import androidIcClose from '../../android/app/src/main/res/drawable/ic_close.xml?raw';
 import androidMainActivity from '../../android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt?raw';
 import androidRecordService from '../../android/app/src/main/java/com/mosaddaq/srmaster/capture/ScreenRecordService.kt?raw';
 import androidAnnotationOverlay from '../../android/app/src/main/java/com/mosaddaq/srmaster/overlay/AnnotationOverlayView.kt?raw';
@@ -211,11 +213,13 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
   { path: 'android/app/src/main/res/drawable/ic_share.xml', platform: 'android', language: 'xml', description: 'Share icon.', content: androidIcShare },
   { path: 'android/app/src/main/res/drawable/ic_delete.xml', platform: 'android', language: 'xml', description: 'Delete icon.', content: androidIcDelete },
   { path: 'android/app/src/main/res/drawable/ic_draw.xml', platform: 'android', language: 'xml', description: 'Pen/drawing icon for floating marking tools.', content: androidIcDraw },
+  { path: 'android/app/src/main/res/drawable/ic_list.xml', platform: 'android', language: 'xml', description: 'Simple list icon for the Videos library action.', content: androidIcList },
+  { path: 'android/app/src/main/res/drawable/ic_close.xml', platform: 'android', language: 'xml', description: 'Close icon for floating toolbar and popup menu.', content: androidIcClose },
   {
     path: 'android/app/src/main/java/com/mosaddaq/srmaster/MainActivity.kt',
     platform: 'android',
     language: 'kotlin',
-    description: 'Android studio activity with 5-tab zero-scroll UI, MediaProjection consent, and floating overlay setup.',
+    description: 'Simple zero-scroll dark Android activity with 4 toggle cards, big red REC button, footer strip, and Videos/Settings dialogs.',
     content: androidMainActivity,
   },
   {
@@ -229,14 +233,14 @@ export const NATIVE_BLUEPRINT_FILES: BlueprintFile[] = [
     path: 'android/app/src/main/java/com/mosaddaq/srmaster/overlay/AnnotationOverlayView.kt',
     platform: 'android',
     language: 'kotlin',
-    description: 'Full-screen transparent marking Canvas supporting Pen, Highlight, Arrow, Box, Circle, Triangle, and Eraser.',
+    description: 'Full-screen transparent marking Canvas supporting Pen, Highlight, Rect, Circle, Arrow, Line, numbered Step badges, Blackboard mode, and Eraser.',
     content: androidAnnotationOverlay,
   },
   {
     path: 'android/app/src/main/java/com/mosaddaq/srmaster/overlay/FloatingOverlayService.kt',
     platform: 'android',
     language: 'kotlin',
-    description: 'Draggable middle-right floating record button with Pause/Resume/Stop/Tools/Hide menu and live marking toolbar.',
+    description: 'Draggable floating record button with Pause/Resume/Stop/Tools/Hide menu and right-edge vertical drawing toolbar.',
     content: androidFloatingOverlay,
   },
   {

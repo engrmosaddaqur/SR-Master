@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.mosaddaq.srmaster.MainActivity
 import com.mosaddaq.srmaster.R
@@ -46,6 +47,13 @@ class FloatingOverlayService : Service() {
     private var toolsOpen = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var autoFadeRunnable: Runnable? = null
+
+    private val paletteColors = listOf(
+        "#FF3B4E", "#FACC15", "#00C9A7", "#0EA5E9", "#7C5CFF", "#FFFFFF"
+    )
+    private var colorIdx = 0
+    private val strokeSizes = listOf(6f, 10f, 16f)
+    private var sizeIdx = 1
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -119,7 +127,7 @@ class FloatingOverlayService : Service() {
         return START_NOT_STICKY
     }
 
-    // ---- Floating 🔴 / ⭕ Circle Button (Middle-Right, Draggable) ----
+    // ---- Floating Draggable Red Record Circle ----
     private fun showBubble() {
         if (bubbleView != null) {
             refreshBubbleAppearance()
@@ -127,20 +135,18 @@ class FloatingOverlayService : Service() {
             return
         }
 
-        val size = dp(52)
-        val container = FrameLayout(this).apply {
-            alpha = 0.85f
-        }
+        val size = dp(48)
+        val container = FrameLayout(this).apply { alpha = 0.88f }
         val innerDot = View(this).apply {
             tag = "dot"
-            layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
         }
         val statusIcon = ImageView(this).apply {
             tag = "icon"
             setImageResource(R.drawable.ic_pause)
             imageTintList = ColorStateList.valueOf(Color.WHITE)
             visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
         }
         container.addView(innerDot)
         container.addView(statusIcon)
@@ -155,7 +161,7 @@ class FloatingOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dm.widthPixels - size - dp(8)
-            y = (dm.heightPixels / 2) - (size / 2)
+            y = dp(90)
         }
 
         var downRawX = 0f
@@ -192,13 +198,8 @@ class FloatingOverlayService : Service() {
                     if (!moved) {
                         if (menuOpen) closeMenu() else openMenu()
                     } else {
-                        // Snap cleanly to nearest edge (left or right)
                         val mid = dm.widthPixels / 2
-                        params.x = if (params.x + size / 2 >= mid) {
-                            dm.widthPixels - size - dp(8)
-                        } else {
-                            dp(8)
-                        }
+                        params.x = if (params.x + size / 2 >= mid) dm.widthPixels - size - dp(8) else dp(8)
                         safeUpdate(container, params)
                     }
                     scheduleFade()
@@ -222,13 +223,13 @@ class FloatingOverlayService : Service() {
 
         val ringColor = when {
             RecordingState.isRecording && RecordingState.isPaused -> Color.parseColor("#F59E0B")
-            RecordingState.isRecording -> Color.parseColor("#FF4545")
-            else -> Color.parseColor("#6C63FF")
+            RecordingState.isRecording -> Color.parseColor("#E1364A")
+            else -> Color.parseColor("#0EA5E9")
         }
         v.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#CC111318"))
-            setStroke(dp(3), ringColor)
+            setColor(Color.parseColor("#D81A1A1D"))
+            setStroke(dp(2), ringColor)
         }
         if (RecordingState.isRecording && RecordingState.isPaused) {
             dot?.visibility = View.GONE
@@ -239,7 +240,7 @@ class FloatingOverlayService : Service() {
             icon?.visibility = View.GONE
             dot?.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (RecordingState.isRecording) Color.parseColor("#FF4545") else Color.parseColor("#6C63FF"))
+                setColor(if (RecordingState.isRecording) Color.parseColor("#E1364A") else Color.parseColor("#0EA5E9"))
             }
         }
     }
@@ -258,7 +259,7 @@ class FloatingOverlayService : Service() {
         autoFadeRunnable = null
     }
 
-    // ---- Expanded Floating Menu (Pause/Resume, Stop, Tools, Shot, Hide) ----
+    // ---- Simple Popup Menu ----
     private fun openMenu() {
         val bp = bubbleParams ?: return
         if (menuView != null) return
@@ -269,9 +270,9 @@ class FloatingOverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#EE191D24"))
-                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#F21A1A1D"))
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
             }
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
@@ -290,7 +291,7 @@ class FloatingOverlayService : Service() {
 
             panel.addView(menuActionRow(
                 iconRes = R.drawable.ic_stop,
-                tint = Color.parseColor("#FF4545"),
+                tint = Color.parseColor("#E1364A"),
                 label = "Stop & Save"
             ) {
                 startService(Intent(this, ScreenRecordService::class.java).apply { action = ScreenRecordService.ACTION_STOP })
@@ -300,7 +301,7 @@ class FloatingOverlayService : Service() {
         } else {
             panel.addView(menuActionRow(
                 iconRes = R.drawable.ic_videocam,
-                tint = Color.parseColor("#6C63FF"),
+                tint = Color.parseColor("#0EA5E9"),
                 label = "Open App"
             ) {
                 startActivity(Intent(this, MainActivity::class.java).apply {
@@ -313,15 +314,15 @@ class FloatingOverlayService : Service() {
         panel.addView(menuActionRow(
             iconRes = R.drawable.ic_draw,
             tint = Color.parseColor("#00C9A7"),
-            label = if (toolsOpen) "Hide Tools" else "Tools / Mark"
+            label = if (toolsOpen) "Hide Tools" else "Draw Tools"
         ) {
             closeMenu()
             if (toolsOpen) closeTools() else openTools()
         })
 
         panel.addView(menuActionRow(
-            iconRes = R.drawable.ic_nav_settings,
-            tint = Color.parseColor("#A3AAB5"),
+            iconRes = R.drawable.ic_close,
+            tint = Color.parseColor("#A1A1AA"),
             label = "Hide Bubble"
         ) {
             closeMenu()
@@ -330,10 +331,9 @@ class FloatingOverlayService : Service() {
 
         val dm = resources.displayMetrics
         val menuW = dp(152)
-        val menuH = dp(200)
-        val bubbleOnRight = bp.x + dp(26) >= dm.widthPixels / 2
-        val targetX = if (bubbleOnRight) (bp.x - menuW - dp(8)).coerceAtLeast(dp(8)) else (bp.x + dp(60)).coerceAtMost(dm.widthPixels - menuW - dp(8))
-        val targetY = (bp.y - dp(56)).coerceIn(dp(28), dm.heightPixels - menuH - dp(28))
+        val bubbleOnRight = bp.x + dp(24) >= dm.widthPixels / 2
+        val targetX = if (bubbleOnRight) (bp.x - menuW - dp(8)).coerceAtLeast(dp(8)) else (bp.x + dp(56)).coerceAtMost(dm.widthPixels - menuW - dp(8))
+        val targetY = bp.y.coerceIn(dp(28), dm.heightPixels - dp(210))
 
         val params = WindowManager.LayoutParams(
             menuW,
@@ -365,55 +365,54 @@ class FloatingOverlayService : Service() {
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(9), dp(10), dp(9))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(10).toFloat()
                 setColor(Color.parseColor("#18FFFFFF"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(5) }
+            ).apply { bottomMargin = dp(4) }
             setOnClickListener { onClick() }
             addView(ImageView(this@FloatingOverlayService).apply {
                 setImageResource(iconRes)
                 imageTintList = ColorStateList.valueOf(tint)
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(9) }
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) }
             })
             addView(TextView(this@FloatingOverlayService).apply {
                 text = label
-                textSize = 12.5f
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor("#F4F5F7"))
+                setTextColor(Color.parseColor("#F5F5F7"))
                 maxLines = 1
             })
         }
 
-    // ---- Live Annotation Marking Overlay + Compact Floating Toolbar ----
+    // ---- Vertical Right-Edge Drawing Toolbar (matching Windows simple layout) ----
     private fun openTools() {
         if (toolsOpen) return
         toolsOpen = true
         cancelFade()
 
-        // 1. Add full-screen transparent Canvas UNDER the toolbar & bubble
         val canvas = AnnotationOverlayView(this)
         val cParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         annotationView = canvas
         annotationParams = cParams
         safeAdd(canvas, cParams)
 
-        // 2. Re-attach bubble above canvas so user can always control recording
         reattachBubbleOnTop()
 
-        // 3. Add compact bottom floating marking toolbar
-        val bar = buildToolsToolbar(canvas)
+        val bar = buildVerticalToolbar(canvas)
         val bParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -421,56 +420,74 @@ class FloatingOverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = dp(24)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            x = dp(6)
         }
         toolsBarView = bar
         toolsBarParams = bParams
         safeAdd(bar, bParams)
     }
 
-    private fun buildToolsToolbar(canvas: AnnotationOverlayView): View {
-        val root = LinearLayout(this).apply {
+    private fun buildVerticalToolbar(canvas: AnnotationOverlayView): View {
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+        }
+
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#EE191D24"))
-                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#F21A1A1D"))
+                setStroke(dp(1), Color.parseColor("#323236"))
             }
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
         }
 
-        val toolButtons = mutableMapOf<OverlayTool, TextView>()
-        val toolRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // 1. Close (×)
+        col.addView(toolbarIconBtn(R.drawable.ic_close, Color.parseColor("#E4E4E7")) {
+            closeTools()
+        })
+
+        val toolButtons = mutableMapOf<OverlayTool, View>()
+        val colorSwatch = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
         }
 
-        val tools = listOf(
-            OverlayTool.POINTER to "Move",
-            OverlayTool.PEN to "Pen",
-            OverlayTool.HIGHLIGHT to "HL",
-            OverlayTool.ARROW to "Arr",
-            OverlayTool.RECT to "Box",
-            OverlayTool.CIRCLE to "Oval",
-            OverlayTool.TRIANGLE to "Tri",
-            OverlayTool.ERASER to "Ers"
-        )
+        fun updateSwatch() {
+            val colInt = Color.parseColor(paletteColors[colorIdx])
+            canvas.currentColor = colInt
+            colorSwatch.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(2).toFloat()
+                setColor(colInt)
+                setStroke(dp(1), Color.WHITE)
+            }
+        }
 
-        fun updateToolSelection() {
-            toolButtons.forEach { (tool, tv) ->
+        lateinit var boardBtn: TextView
+        fun refreshHighlights() {
+            val activeBlue = Color.parseColor("#0EA5E9")
+            toolButtons.forEach { (tool, v) ->
                 val active = tool == canvas.currentTool
-                tv.setTextColor(if (active) Color.WHITE else Color.parseColor("#CBD5E1"))
-                tv.background = GradientDrawable().apply {
+                v.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(9).toFloat()
-                    setColor(if (active) Color.parseColor("#6C63FF") else Color.parseColor("#22FFFFFF"))
+                    cornerRadius = dp(7).toFloat()
+                    setColor(if (active) activeBlue else Color.TRANSPARENT)
+                }
+                if (v is TextView) {
+                    v.setTextColor(if (active) Color.WHITE else Color.parseColor("#E4E4E7"))
                 }
             }
-            // Pass-through touches to underlying app when POINTER is active
+            boardBtn.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(7).toFloat()
+                setColor(if (canvas.whiteboardActive) activeBlue else Color.TRANSPARENT)
+            }
             val cp = annotationParams ?: return
-            cp.flags = if (canvas.currentTool == OverlayTool.POINTER) {
+            val passThrough = canvas.currentTool == OverlayTool.POINTER && !canvas.whiteboardActive
+            cp.flags = if (passThrough) {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -481,95 +498,104 @@ class FloatingOverlayService : Service() {
             safeUpdate(canvas, cp)
         }
 
-        tools.forEach { (tool, label) ->
-            val tv = TextView(this).apply {
-                text = label
-                textSize = 10.5f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(3) }
-                setOnClickListener {
-                    canvas.currentTool = tool
-                    updateToolSelection()
-                }
+        val toolDefs = listOf(
+            OverlayTool.POINTER to "↖",
+            OverlayTool.PEN to "✎",
+            OverlayTool.HIGHLIGHT to "HL",
+            OverlayTool.RECT to "□",
+            OverlayTool.CIRCLE to "○",
+            OverlayTool.ARROW to "↗",
+            OverlayTool.LINE to "╱",
+            OverlayTool.STEP to "①"
+        )
+        toolDefs.forEach { (tool, glyph) ->
+            val tv = toolbarTextBtn(glyph) {
+                canvas.currentTool = tool
+                refreshHighlights()
             }
             toolButtons[tool] = tv
-            toolRow.addView(tv)
+            col.addView(tv)
         }
 
-        // Row 2: 6 Colors + Undo + Clear + Close
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(7), 0, 0)
+        // Blackboard toggle
+        boardBtn = toolbarTextBtn("▭") {
+            canvas.whiteboardActive = !canvas.whiteboardActive
+            refreshHighlights()
         }
+        col.addView(boardBtn)
 
-        val colors = listOf(
-            "#FF4545", "#FACC15", "#00C9A7", "#38BDF8", "#6C63FF", "#FFFFFF"
-        )
-        val colorViews = mutableListOf<Pair<Int, View>>()
+        // Divider
+        col.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#36363A"))
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(1)).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(4)
+            }
+        })
 
-        fun updateColorSelection() {
-            colorViews.forEach { (col, dot) ->
-                val active = col == canvas.currentColor
-                dot.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(col)
-                    setStroke(dp(if (active) 3 else 1), if (active) Color.WHITE else Color.parseColor("#55FFFFFF"))
+        // Color swatch cycler
+        val colorBtn = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply { bottomMargin = dp(2) }
+            setOnClickListener {
+                colorIdx = (colorIdx + 1) % paletteColors.size
+                updateSwatch()
+                if (canvas.currentTool == OverlayTool.POINTER || canvas.currentTool == OverlayTool.ERASER) {
+                    canvas.currentTool = OverlayTool.PEN
+                    refreshHighlights()
                 }
             }
         }
+        colorBtn.addView(colorSwatch)
+        col.addView(colorBtn)
 
-        colors.forEach { hex ->
-            val parsed = Color.parseColor(hex)
-            val dot = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(6) }
-                setOnClickListener {
-                    canvas.currentColor = parsed
-                    if (canvas.currentTool == OverlayTool.POINTER || canvas.currentTool == OverlayTool.ERASER) {
-                        canvas.currentTool = OverlayTool.PEN
-                        updateToolSelection()
-                    }
-                    updateColorSelection()
-                }
-            }
-            colorViews += parsed to dot
-            actionRow.addView(dot)
+        // Thickness cycler
+        col.addView(toolbarTextBtn("≡") {
+            sizeIdx = (sizeIdx + 1) % strokeSizes.size
+            canvas.baseStrokeWidth = strokeSizes[sizeIdx]
+        })
+
+        // Eraser
+        val eraserBtn = toolbarTextBtn("⌫") {
+            canvas.currentTool = OverlayTool.ERASER
+            refreshHighlights()
         }
+        toolButtons[OverlayTool.ERASER] = eraserBtn
+        col.addView(eraserBtn)
 
-        actionRow.addView(toolbarActionChip("Undo", "#33FFFFFF") { canvas.undo() })
-        actionRow.addView(toolbarActionChip("Clear", "#44FF4545") { canvas.clearAll() })
-        actionRow.addView(toolbarActionChip("Done", "#6C63FF") { closeTools() })
+        // Undo
+        col.addView(toolbarTextBtn("↶") { canvas.undo() })
 
-        updateToolSelection()
-        updateColorSelection()
+        // Clear All
+        col.addView(toolbarIconBtn(R.drawable.ic_delete, Color.parseColor("#E4E4E7")) {
+            canvas.clearAll()
+        })
 
-        root.addView(toolRow)
-        root.addView(actionRow)
-        return root
+        updateSwatch()
+        refreshHighlights()
+        scroll.addView(col)
+        return scroll
     }
 
-    private fun toolbarActionChip(label: String, bgHex: String, onClick: () -> Unit): TextView =
+    private fun toolbarTextBtn(glyph: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
-            text = label
-            textSize = 10.5f
+            text = glyph
+            textSize = if (glyph.length > 1) 10.5f else 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(8).toFloat()
-                setColor(Color.parseColor(bgHex))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(4) }
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#E4E4E7"))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply { bottomMargin = dp(1) }
             setOnClickListener { onClick() }
+        }
+
+    private fun toolbarIconBtn(iconRes: Int, tint: Int, onClick: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(30)).apply { bottomMargin = dp(1) }
+            setOnClickListener { onClick() }
+            addView(ImageView(this@FloatingOverlayService).apply {
+                setImageResource(iconRes)
+                imageTintList = ColorStateList.valueOf(tint)
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+            })
         }
 
     private fun closeTools() {
