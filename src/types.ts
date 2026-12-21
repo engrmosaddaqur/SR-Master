@@ -191,7 +191,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   micMuted: false,
   systemAudioEnabled: true,
   audioSampleRate: 48000,
-  audioBitrateKbps: 192,
+  audioBitrateKbps: 96,
   autoSave: true,
   autoDownload: false,
   fileNamePrefix: 'SR_Master',
@@ -230,8 +230,8 @@ export const RESOLUTION_MAP: Record<ResolutionPreset, { width: number; height: n
 };
 
 export const VIDEO_BITRATE_MAP: Record<VideoQualityPreset, { bps: number; label: string; hint: string }> = {
-  low: { bps: 2_500_000, label: 'Low', hint: '2.5 Mbps · Small files' },
-  medium: { bps: 5_000_000, label: 'Medium', hint: '5 Mbps · Balanced' },
-  high: { bps: 10_000_000, label: 'High', hint: '10 Mbps · Crisp studio' },
-  ultra: { bps: 18_000_000, label: 'Ultra', hint: '18 Mbps · Maximum detail' },
+  low: { bps: 1_200_000, label: 'Small', hint: '~1.2 Mbps · Tiny files' },
+  medium: { bps: 2_500_000, label: 'Balanced', hint: '~2.5 Mbps · Sharp & small' },
+  high: { bps: 4_000_000, label: 'High', hint: '~4 Mbps · Crisp studio' },
+  ultra: { bps: 7_500_000, label: 'Ultra', hint: '~7.5 Mbps · Max detail' },
 };

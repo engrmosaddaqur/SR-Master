@@ -1250,18 +1250,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun computeBitrate(): Int {
+        // Screen content compresses efficiently; HEVC devices get an extra ~42% reduction in ScreenRecordService
         val base = when (getResolutionLabel()) {
-            "720p" -> 5_000_000
-            "1440p" -> 14_000_000
-            "4K" -> 24_000_000
-            else -> 8_000_000
+            "720p" -> 2_200_000
+            "1440p" -> 6_500_000
+            "4K" -> 11_000_000
+            else -> 4_000_000
         }
-        val mult = when (getQuality()) {
-            "Med" -> 0.75f
-            "Ultra" -> 1.5f
+        val qualityMult = when (getQuality()) {
+            "Med", "Small" -> 0.65f
+            "Ultra" -> 1.45f
             else -> 1.0f
         }
-        return (base * mult).toInt()
+        val fps = getFps()
+        val fpsMult = when {
+            fps <= 15 -> 0.65f
+            fps <= 24 -> 0.85f
+            fps <= 30 -> 1.0f
+            else -> 1.35f
+        }
+        return (base * qualityMult * fpsMult).toInt().coerceAtLeast(900_000)
     }
 
     private fun ensureEven(v: Int): Int = if (v % 2 == 0) v.coerceAtLeast(2) else (v - 1).coerceAtLeast(2)

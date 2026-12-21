@@ -14,6 +14,7 @@ import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.media.MediaCodecList
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -160,26 +161,36 @@ class ScreenRecordService : Service() {
                 ?: return stopCaptureAndSelf()
             outputPfd = contentResolver.openFileDescriptor(uri, "w") ?: return stopCaptureAndSelf()
 
-            mediaRecorder = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(this)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }).apply {
-                if (recordMic) setAudioSource(MediaRecorder.AudioSource.MIC)
-                setVideoSource(MediaRecorder.VideoSource.SURFACE)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                if (recordMic) {
-                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setAudioEncodingBitRate(192_000)
-                    setAudioSamplingRate(48_000)
+            val useHevc = isHevcSupported()
+            val audioBitrate = if (bitrate >= 6_000_000) 128_000 else 96_000
+            val recorder = createConfiguredRecorder(
+                useHevc = useHevc,
+                recordMic = recordMic,
+                width = width,
+                height = height,
+                fps = fps,
+                baseBitrate = bitrate,
+                audioBitrate = audioBitrate
+            )
+            mediaRecorder = try {
+                recorder.also { it.prepare() }
+            } catch (_: Exception) {
+                recorder.reset()
+                recorder.release()
+                if (useHevc) {
+                    // Fallback gracefully to universally supported H.264 if HEVC prepare fails
+                    createConfiguredRecorder(
+                        useHevc = false,
+                        recordMic = recordMic,
+                        width = width,
+                        height = height,
+                        fps = fps,
+                        baseBitrate = bitrate,
+                        audioBitrate = audioBitrate
+                    ).also { it.prepare() }
+                } else {
+                    throw IllegalStateException("MediaRecorder prepare failed")
                 }
-                setVideoSize(width, height)
-                setVideoFrameRate(fps)
-                setVideoEncodingBitRate(bitrate)
-                setOutputFile(outputPfd!!.fileDescriptor)
-                prepare()
             }
 
             virtualDisplay = mediaProjection?.createVirtualDisplay(
@@ -394,6 +405,54 @@ class ScreenRecordService : Service() {
             setPackage(packageName)
         }
         sendBroadcast(update)
+    }
+
+    private fun createConfiguredRecorder(
+        useHevc: Boolean,
+        recordMic: Boolean,
+        width: Int,
+        height: Int,
+        fps: Int,
+        baseBitrate: Int,
+        audioBitrate: Int
+    ): MediaRecorder {
+        val targetBitrate = if (useHevc) {
+            (baseBitrate * 0.58f).toInt().coerceAtLeast(800_000)
+        } else {
+            baseBitrate.coerceAtLeast(1_000_000)
+        }
+        return (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(this)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }).apply {
+            if (recordMic) setAudioSource(MediaRecorder.AudioSource.MIC)
+            setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setVideoEncoder(if (useHevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
+            if (recordMic) {
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(audioBitrate)
+                setAudioSamplingRate(48_000)
+            }
+            setVideoSize(width, height)
+            setVideoFrameRate(fps)
+            setVideoEncodingBitRate(targetBitrate)
+            setOutputFile(outputPfd!!.fileDescriptor)
+        }
+    }
+
+    private fun isHevcSupported(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        return try {
+            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            list.codecInfos.any { info ->
+                info.isEncoder && info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) }
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun ensureEven(v: Int): Int = if (v % 2 == 0) v.coerceAtLeast(2) else (v - 1).coerceAtLeast(2)

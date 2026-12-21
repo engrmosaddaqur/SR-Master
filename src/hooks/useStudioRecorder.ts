@@ -21,7 +21,13 @@ import {
   stageToWorldPoint,
 } from '../utils/annotations';
 import { StudioAudioMixer, type AudioMeterLevels } from '../utils/audioMixer';
-import { buildDefaultFileName, selectAudioCodec, selectVideoCodec, triggerDownload } from '../utils/format';
+import {
+  buildDefaultFileName,
+  computeOptimalVideoBitrate,
+  selectAudioCodec,
+  selectVideoCodec,
+  triggerDownload,
+} from '../utils/format';
 import { generateAudioThumbnail, generateVideoThumbnail, captureFrameFromElement } from '../utils/mediaTools';
 
 interface ClickRipple {
@@ -1012,8 +1018,15 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         const audioTracks = mixedAudioStream ? mixedAudioStream.getAudioTracks() : [];
         const combined = new MediaStream([...vidTracks, ...audioTracks]);
 
+        const optimalVideoBps = computeOptimalVideoBitrate(
+          VIDEO_BITRATE_MAP[settingsRef.current.videoQuality].bps,
+          codec.mimeType,
+          capW,
+          capH,
+          capFps,
+        );
         const opts: MediaRecorderOptions = {
-          videoBitsPerSecond: VIDEO_BITRATE_MAP[settingsRef.current.videoQuality].bps,
+          videoBitsPerSecond: optimalVideoBps,
           audioBitsPerSecond: settingsRef.current.audioBitrateKbps * 1000,
         };
         if (codec.mimeType) opts.mimeType = codec.mimeType;

@@ -64,6 +64,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish (portable) failed" }
           Copy-Item "publish/portable/SRMaster.exe" "dist-installer/SRMaster-Portable-$ver.exe" -Force
 
+      - name: Bundle FFmpeg for compact H.264 MP4 recording (optional)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zipPath = Join-Path $env:RUNNER_TEMP "ffmpeg-essentials.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zipPath -UseBasicParsing
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $exe = Get-ChildItem -Path $extractDir -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+          if ($exe) {
+            Copy-Item $exe.FullName "publish/win-x64/ffmpeg.exe" -Force
+            Write-Host "Bundled ffmpeg.exe into publish/win-x64 for compact H.264 MP4 recording."
+          } else {
+            Write-Warning "ffmpeg.exe not found inside archive; installer will use built-in deduplicated AVI fallback."
+          }
+
       - name: Install Inno Setup 6
         run: choco install innosetup -y --no-progress
 

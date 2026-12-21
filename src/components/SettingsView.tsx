@@ -108,10 +108,10 @@ export function SettingsView({
               onChange={(e) => onUpdateSettings({ videoQuality: e.target.value as VideoQualityPreset })}
               className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
             >
-              <option value="low">Low (2.5 Mbps)</option>
-              <option value="medium">Medium (5 Mbps)</option>
-              <option value="high">High (10 Mbps)</option>
-              <option value="ultra">Ultra (18 Mbps)</option>
+              <option value="low">Small (~1.2 Mbps · Tiny files)</option>
+              <option value="medium">Balanced (~2.5 Mbps · Sharp & small)</option>
+              <option value="high">High (~4 Mbps · Crisp studio)</option>
+              <option value="ultra">Ultra (~7.5 Mbps · Max detail)</option>
             </select>
           </label>
 
@@ -122,9 +122,9 @@ export function SettingsView({
               onChange={(e) => onUpdateSettings({ preferredFormat: e.target.value as AppSettings['preferredFormat'] })}
               className="w-full rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#222833] px-3 py-2 text-xs text-slate-900 dark:text-[#F4F5F7]"
             >
-              <option value="auto">Auto (Best Browser Codec)</option>
-              <option value="mp4">Prefer MP4 (H.264)</option>
-              <option value="webm">Prefer WebM (VP9)</option>
+              <option value="auto">Auto (AV1 / VP9 Smallest)</option>
+              <option value="mp4">Prefer MP4 (HEVC / H.264)</option>
+              <option value="webm">Prefer WebM (AV1 / VP9)</option>
             </select>
           </label>
 

@@ -59,19 +59,24 @@ export function triggerDownload(blob: Blob, fileName: string): void {
 }
 
 const VIDEO_CANDIDATES: CodecCapability[] = [
+  { mimeType: 'video/webm;codecs=av01.0.08M.08,opus', label: 'WebM (AV1 / Opus)', extension: 'webm', kind: 'video' },
+  { mimeType: 'video/webm;codecs=av01.0.04M.08,opus', label: 'WebM (AV1 / Opus)', extension: 'webm', kind: 'video' },
+  { mimeType: 'video/webm;codecs=av1,opus', label: 'WebM (AV1 / Opus)', extension: 'webm', kind: 'video' },
+  { mimeType: 'video/mp4;codecs=av01.0.08M.08,mp4a.40.2', label: 'MP4 (AV1 / AAC)', extension: 'mp4', kind: 'video' },
+  { mimeType: 'video/mp4;codecs=hvc1,mp4a.40.2', label: 'MP4 (HEVC / AAC)', extension: 'mp4', kind: 'video' },
+  { mimeType: 'video/webm;codecs=vp9,opus', label: 'WebM (VP9 / Opus)', extension: 'webm', kind: 'video' },
   { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', label: 'MP4 (H.264 / AAC)', extension: 'mp4', kind: 'video' },
   { mimeType: 'video/mp4;codecs=avc1', label: 'MP4 (H.264)', extension: 'mp4', kind: 'video' },
   { mimeType: 'video/mp4', label: 'MP4', extension: 'mp4', kind: 'video' },
-  { mimeType: 'video/webm;codecs=vp9,opus', label: 'WebM (VP9 / Opus)', extension: 'webm', kind: 'video' },
-  { mimeType: 'video/webm;codecs=vp8,opus', label: 'WebM (VP8 / Opus)', extension: 'webm', kind: 'video' },
   { mimeType: 'video/webm;codecs=h264,opus', label: 'WebM (H.264 / Opus)', extension: 'webm', kind: 'video' },
+  { mimeType: 'video/webm;codecs=vp8,opus', label: 'WebM (VP8 / Opus)', extension: 'webm', kind: 'video' },
   { mimeType: 'video/webm', label: 'WebM', extension: 'webm', kind: 'video' },
 ];
 
 const AUDIO_CANDIDATES: CodecCapability[] = [
-  { mimeType: 'audio/mp4;codecs=mp4a.40.2', label: 'M4A (AAC)', extension: 'm4a', kind: 'audio' },
   { mimeType: 'audio/webm;codecs=opus', label: 'WebM (Opus)', extension: 'webm', kind: 'audio' },
   { mimeType: 'audio/ogg;codecs=opus', label: 'OGG (Opus)', extension: 'ogg', kind: 'audio' },
+  { mimeType: 'audio/mp4;codecs=mp4a.40.2', label: 'M4A (AAC)', extension: 'm4a', kind: 'audio' },
   { mimeType: 'audio/webm', label: 'WebM Audio', extension: 'webm', kind: 'audio' },
 ];
 
@@ -110,8 +115,43 @@ export function selectVideoCodec(preferredFormat: AppSettings['preferredFormat']
     const webm = video.find((v) => v.extension === 'webm');
     if (webm) return webm;
   }
-  // Prefer VP9 WebM for broad rock-solid seek/pause reliability, or H.264 MP4 if only MP4 exists
-  return video.find((v) => v.mimeType === 'video/webm;codecs=vp9,opus') || video[0];
+  // Prefer AV1 → VP9 → HEVC → H.264 for smallest file size at high visual sharpness
+  return (
+    video.find((v) => v.mimeType.includes('av01') || v.mimeType.includes('av1')) ||
+    video.find((v) => v.mimeType === 'video/webm;codecs=vp9,opus') ||
+    video.find((v) => v.mimeType.includes('hvc1')) ||
+    video[0]
+  );
+}
+
+/**
+ * Computes a high-efficiency video bitrate tuned for crisp screen recordings
+ * with the smallest practical file size based on codec, resolution, and frame rate.
+ */
+export function computeOptimalVideoBitrate(
+  baseBps: number,
+  mimeType: string,
+  width: number,
+  height: number,
+  fps: number,
+): number {
+  const mime = mimeType.toLowerCase();
+  const codecFactor =
+    mime.includes('av01') || mime.includes('av1') ? 0.62 :
+    mime.includes('vp9') || mime.includes('hvc1') || mime.includes('hev1') ? 0.78 :
+    1.0;
+
+  const pixels = Math.max(1, width * height);
+  const fullHdPixels = 1920 * 1080;
+  // Scale sub-linearly so 4K stays crisp yet compact, and 720p/480p drop dramatically
+  const resFactor = Math.min(2.4, Math.max(0.42, Math.pow(pixels / fullHdPixels, 0.75)));
+  const fpsFactor =
+    fps <= 15 ? 0.65 :
+    fps <= 24 ? 0.85 :
+    fps <= 30 ? 1.0 :
+    1.45;
+
+  return Math.max(600_000, Math.round(baseBps * codecFactor * resFactor * fpsFactor));
 }
 
 export function selectAudioCodec(preferredFormat: AppSettings['preferredFormat']): CodecCapability {
