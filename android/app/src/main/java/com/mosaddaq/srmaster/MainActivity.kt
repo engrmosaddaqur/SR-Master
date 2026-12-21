@@ -91,7 +91,6 @@ class MainActivity : AppCompatActivity() {
     private var countdownRunnable: Runnable? = null
 
     private var rootFrame: FrameLayout? = null
-    private var statusBadgeText: TextView? = null
     private var timerText: TextView? = null
     private var recOuterHalo: FrameLayout? = null
     private var recInnerCircle: FrameLayout? = null
@@ -368,20 +367,13 @@ class MainActivity : AppCompatActivity() {
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textPrimary)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-
-        val badge = TextView(this@MainActivity).apply {
-            text = "Ready"
-            textSize = 12f
-            typeface = Typeface.MONOSPACE
-            setTextColor(textMuted)
             maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, dp(2), 0)
-        }
-        statusBadgeText = badge
-        addView(badge)
+            isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        })
     }
 
     private fun buildScreenCard(): LinearLayout {
@@ -647,7 +639,6 @@ class MainActivity : AppCompatActivity() {
             }
             timerText?.visibility = View.GONE
             pausePillView?.visibility = View.GONE
-            statusBadgeText?.text = "Starting..."
             return
         }
 
@@ -668,8 +659,6 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.OVAL
                 setColor(if (paused) Color.parseColor("#38F59E0B") else recHalo)
             }
-            statusBadgeText?.text = if (paused) "Paused" else "REC"
-            statusBadgeText?.setTextColor(if (paused) pauseAmber else recRed)
         } else {
             timerText?.visibility = View.GONE
             pausePillView?.visibility = View.GONE
@@ -682,13 +671,6 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.OVAL
                 setColor(recHalo)
             }
-            val msg = RecordingState.statusMessage
-            statusBadgeText?.text = when {
-                msg.startsWith("Saved") -> "Saved"
-                msg == "Paused" || msg == "Recording" -> "Ready"
-                else -> msg
-            }
-            statusBadgeText?.setTextColor(textMuted)
         }
     }
 
