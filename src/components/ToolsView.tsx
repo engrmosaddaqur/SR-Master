@@ -13,6 +13,7 @@ import { getMediaRecord } from '../utils/db';
 import { formatBytes, formatDate, formatDuration, triggerDownload } from '../utils/format';
 import {
   captureFrameFromElement,
+  copyImageBlobToClipboard,
   generateAudioThumbnail,
   generateVideoThumbnail,
   processVideoExport,
@@ -227,7 +228,12 @@ export function ToolsView({
         sourceLabel: `Frame from ${activeRecord.name}`,
         blob,
       });
-      onNotice(`Saved frame screenshot "${name}.${fmt}".`);
+      const copied = await copyImageBlobToClipboard(blob);
+      onNotice(
+        copied
+          ? `Copied to clipboard & saved "${name}.${fmt}".`
+          : `Saved frame screenshot "${name}.${fmt}".`
+      );
     } catch {
       onError('Could not capture frame from video.');
     }

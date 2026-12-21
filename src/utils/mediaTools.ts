@@ -204,6 +204,39 @@ export async function captureOneShotScreenshot(
 }
 
 /**
+ * Copies an image blob to the system clipboard as image/png so it can be pasted
+ * directly into Paint, Photoshop, chat apps, or browsers.
+ */
+export async function copyImageBlobToClipboard(blob: Blob): Promise<boolean> {
+  if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+    return false;
+  }
+  try {
+    let pngBlob = blob;
+    if (blob.type !== 'image/png') {
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(bitmap, 0, 0);
+        pngBlob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+        });
+      } finally {
+        bitmap.close();
+      }
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Real video trimming and/or compression using HTMLVideoElement + Canvas + MediaRecorder.
  */
 export async function processVideoExport(options: {

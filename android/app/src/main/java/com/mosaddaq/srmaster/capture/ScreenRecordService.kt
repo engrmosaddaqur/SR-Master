@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -26,9 +28,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.mosaddaq.srmaster.MainActivity
 import com.mosaddaq.srmaster.overlay.FloatingOverlayService
+import java.io.File
 
 object RecordingState {
     @Volatile var isRecording: Boolean = false
@@ -36,6 +41,7 @@ object RecordingState {
     @Volatile var elapsedSeconds: Long = 0L
     @Volatile var statusMessage: String = "Ready"
     @Volatile var lastSavedName: String? = null
+    @Volatile var pendingCropPath: String? = null
 }
 
 class ScreenRecordService : Service() {
@@ -72,6 +78,7 @@ class ScreenRecordService : Service() {
         const val ACTION_RESUME = "com.mosaddaq.srmaster.ACTION_RESUME"
         const val ACTION_STOP = "com.mosaddaq.srmaster.ACTION_STOP"
         const val ACTION_SCREENSHOT = "com.mosaddaq.srmaster.ACTION_SCREENSHOT"
+        const val ACTION_SCREENSHOT_READY = "com.mosaddaq.srmaster.ACTION_SCREENSHOT_READY"
         const val ACTION_STATE_CHANGED = "com.mosaddaq.srmaster.ACTION_STATE_CHANGED"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
@@ -81,6 +88,7 @@ class ScreenRecordService : Service() {
         const val EXTRA_BITRATE = "bitrate"
         const val EXTRA_MIC = "mic_enabled"
         const val EXTRA_REGION_MODE = "region_mode"
+        const val EXTRA_SELECT_REGION = "select_region"
     }
 
     override fun onCreate() {
@@ -245,6 +253,7 @@ class ScreenRecordService : Service() {
         // Temporarily hide floating button so screenshot stays clean
         FloatingOverlayService.stopOverlay(this)
 
+        val selectRegion = intent.getBooleanExtra(EXTRA_SELECT_REGION, false)
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
         val resultData = extractResultData(intent)
         if (resultData == null) {
@@ -281,7 +290,7 @@ class ScreenRecordService : Service() {
             )
 
             mainHandler.postDelayed({
-                saveScreenshotFrame(reader, width, height)
+                saveScreenshotFrame(reader, width, height, selectRegion)
             }, 350L)
         } catch (ex: Exception) {
             RecordingState.statusMessage = "Screenshot failed"
@@ -290,7 +299,7 @@ class ScreenRecordService : Service() {
         }
     }
 
-    private fun saveScreenshotFrame(reader: ImageReader, width: Int, height: Int) {
+    private fun saveScreenshotFrame(reader: ImageReader, width: Int, height: Int, selectRegion: Boolean) {
         try {
             val image = reader.acquireLatestImage()
             if (image == null) {
@@ -314,6 +323,22 @@ class ScreenRecordService : Service() {
             val cropped = Bitmap.createBitmap(rawBmp, 0, 0, width, height)
             if (cropped !== rawBmp) rawBmp.recycle()
 
+            if (selectRegion) {
+                val tempFile = File(cacheDir, "pending_region_shot.png")
+                tempFile.outputStream().use { out ->
+                    cropped.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                cropped.recycle()
+                RecordingState.pendingCropPath = tempFile.absolutePath
+                RecordingState.statusMessage = "Select region..."
+                sendBroadcast(Intent(ACTION_SCREENSHOT_READY).setPackage(packageName))
+                val openIntent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(openIntent)
+                return
+            }
+
             val fileName = "SR_Shot_${System.currentTimeMillis()}.png"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -327,8 +352,20 @@ class ScreenRecordService : Service() {
                 contentResolver.openOutputStream(uri)?.use { out ->
                     cropped.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
+                val copied = try {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = ClipData.newUri(contentResolver, "SR Master Screenshot", uri)
+                    clipboard.setPrimaryClip(clip)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
                 RecordingState.lastSavedName = fileName
-                RecordingState.statusMessage = "Saved $fileName"
+                RecordingState.statusMessage = if (copied) "Copied & saved $fileName" else "Saved $fileName"
+                mainHandler.post {
+                    val msg = if (copied) "Screenshot copied to clipboard" else "Screenshot saved"
+                    Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+                }
             }
             cropped.recycle()
         } catch (ex: Exception) {

@@ -77,6 +77,9 @@ public sealed class GraphicsCaptureEngine : IDisposable
     public static bool IsHighEfficiencyMp4Available => FindFfmpegExecutable() != null;
 
     public static string CaptureScreenshotPng(string? outputDirectory = null, Rectangle? region = null)
+        => CaptureScreenshotWithBytes(outputDirectory, region).FilePath;
+
+    public static (string FilePath, byte[] PngBytes) CaptureScreenshotWithBytes(string? outputDirectory = null, Rectangle? region = null)
     {
         var dir = string.IsNullOrWhiteSpace(outputDirectory) ? DefaultScreenshotDirectory : outputDirectory;
         Directory.CreateDirectory(dir);
@@ -91,8 +94,12 @@ public sealed class GraphicsCaptureEngine : IDisposable
         {
             gfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
         }
-        bmp.Save(path, ImageFormat.Png);
-        return path;
+
+        using var ms = new MemoryStream();
+        bmp.Save(ms, ImageFormat.Png);
+        var pngBytes = ms.ToArray();
+        File.WriteAllBytes(path, pngBytes);
+        return (path, pngBytes);
     }
 
     public static string? FindFfmpegExecutable()

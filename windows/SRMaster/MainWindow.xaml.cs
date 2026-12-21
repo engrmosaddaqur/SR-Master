@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using SRMaster.Capture;
 using SRMaster.Overlay;
 
@@ -83,6 +84,7 @@ public partial class MainWindow : Window
             onToggleRecord: () => Dispatcher.BeginInvoke(() => RecBtn_Click(this, new RoutedEventArgs())),
             onTogglePause: () => Dispatcher.BeginInvoke(() => PauseBtn_Click(this, new RoutedEventArgs())),
             onScreenshot: () => Dispatcher.BeginInvoke(CaptureCleanScreenshot),
+            onRegionScreenshot: () => Dispatcher.BeginInvoke(CaptureRegionScreenshot),
             onToggleTools: () => Dispatcher.BeginInvoke(() => _floating.ToggleTools()),
             onOpenVideos: () => Dispatcher.BeginInvoke(() => OpenFolder_Click(this, new RoutedEventArgs())),
             onOpenShots: () => Dispatcher.BeginInvoke(() => OpenShotsFolder_Click(this, new RoutedEventArgs())),
@@ -575,21 +577,113 @@ public partial class MainWindow : Window
 
     private void Screenshot_Click(object sender, RoutedEventArgs e) => CaptureCleanScreenshot();
 
+    private void RegionScreenshot_Click(object sender, RoutedEventArgs e) => CaptureRegionScreenshot();
+
     private void CaptureCleanScreenshot()
+    {
+        System.Drawing.Rectangle? region = _settings.RegionMode == "fullscreen"
+            ? null
+            : ResolveActiveCaptureBounds();
+        CaptureScreenshotAndCopy(region);
+    }
+
+    private void CaptureRegionScreenshot() => _ = CaptureRegionScreenshotAsync();
+
+    private async Task CaptureRegionScreenshotAsync()
+    {
+        bool wasVisible = IsVisible;
+        try
+        {
+            _boundary.HideBoundary();
+            if (wasVisible) Hide();
+
+            var selector = new RegionSelectorWindow("Drag to select screenshot region  ·  Esc to cancel");
+            bool? ok = selector.ShowDialog();
+
+            if (ok == true && selector.SelectedPhysicalBounds.HasValue)
+            {
+                // Allow DWM compositor to clear the selector overlay before reading screen pixels
+                await Task.Delay(75);
+                var r = selector.SelectedPhysicalBounds.Value;
+                var rect = new System.Drawing.Rectangle(
+                    (int)Math.Round(r.Left),
+                    (int)Math.Round(r.Top),
+                    Math.Max(2, (int)Math.Round(r.Width)),
+                    Math.Max(2, (int)Math.Round(r.Height)));
+                CaptureScreenshotAndCopy(rect);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Region screenshot failed: {ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            if (wasVisible)
+            {
+                Show();
+                Activate();
+            }
+        }
+    }
+
+    private void CaptureScreenshotAndCopy(System.Drawing.Rectangle? region)
     {
         try
         {
-            System.Drawing.Rectangle? region = _settings.RegionMode == "fullscreen"
-                ? null
-                : ResolveActiveCaptureBounds();
-            var path = GraphicsCaptureEngine.CaptureScreenshotPng(GraphicsCaptureEngine.DefaultScreenshotDirectory, region);
-            Title = $"SR Master · Saved {Path.GetFileName(path)}";
+            var (path, pngBytes) = GraphicsCaptureEngine.CaptureScreenshotWithBytes(GraphicsCaptureEngine.DefaultScreenshotDirectory, region);
+            bool copied = CopyPngToClipboard(pngBytes);
+            var fileName = Path.GetFileName(path);
+            Title = copied ? $"SR Master · Copied & Saved {fileName}" : $"SR Master · Saved {fileName}";
+            _tray.ShowNotice(
+                copied ? "Screenshot copied to clipboard" : "Screenshot saved",
+                copied ? $"Press Ctrl+V to paste into Photoshop, Paint, or chat. Saved {fileName}" : fileName,
+                2400);
             RefreshVideoList();
         }
         catch (Exception ex)
         {
             MessageBox.Show($"Screenshot failed: {ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private static bool CopyPngToClipboard(byte[] pngBytes)
+    {
+        if (pngBytes == null || pngBytes.Length == 0) return false;
+
+        try
+        {
+            using var decodeStream = new MemoryStream(pngBytes);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = decodeStream;
+            bitmap.EndInit();
+            bitmap.Freeze();
+
+            var data = new DataObject();
+            // Standard DIB / Bitmap format for MS Paint, Word, legacy editors
+            data.SetImage(bitmap);
+            // Lossless PNG format for Photoshop, GIMP, Figma, browsers, and chat apps
+            var pngStream = new MemoryStream(pngBytes, writable: false);
+            data.SetData("PNG", pngStream, autoConvert: false);
+
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    Clipboard.SetDataObject(data, copy: true);
+                    return true;
+                }
+                catch
+                {
+                    System.Threading.Thread.Sleep(40);
+                }
+            }
+        }
+        catch { }
+
+        return false;
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)

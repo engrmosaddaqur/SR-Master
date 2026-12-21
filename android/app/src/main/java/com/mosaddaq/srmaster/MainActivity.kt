@@ -1,21 +1,31 @@
 package com.mosaddaq.srmaster
 
 import android.Manifest
+import android.app.Dialog
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -24,6 +34,7 @@ import android.text.TextUtils
 import android.text.format.Formatter
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -32,6 +43,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -70,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: android.content.SharedPreferences
     private val handler = Handler(Looper.getMainLooper())
     private var pendingMode: String? = null
+    private var pendingRegionScreenshot = false
     private var countdownRemaining = 0
     private var countdownRunnable: Runnable? = null
 
@@ -94,8 +111,9 @@ class MainActivity : AppCompatActivity() {
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ScreenRecordService.ACTION_STATE_CHANGED) {
-                refreshDynamicState()
+            when (intent?.action) {
+                ScreenRecordService.ACTION_STATE_CHANGED -> refreshDynamicState()
+                ScreenRecordService.ACTION_SCREENSHOT_READY -> checkPendingRegionCrop()
             }
         }
     }
@@ -128,9 +146,17 @@ class MainActivity : AppCompatActivity() {
                     action = ScreenRecordService.ACTION_SCREENSHOT
                     putExtra(ScreenRecordService.EXTRA_RESULT_CODE, result.resultCode)
                     putExtra(ScreenRecordService.EXTRA_RESULT_DATA, result.data)
+                    putExtra(ScreenRecordService.EXTRA_SELECT_REGION, pendingRegionScreenshot)
                 }
+                val isRegion = pendingRegionScreenshot
+                pendingRegionScreenshot = false
                 ContextCompat.startForegroundService(this, intent)
-                Toast.makeText(this, "Saving screenshot...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this,
+                    if (isRegion) "Capturing screen to select region..." else "Capturing & copying screenshot...",
+                    Toast.LENGTH_SHORT
+                ).show()
+                if (isRegion) moveTaskToBack(true)
             } else {
                 val dims = computeRecordDimensions()
                 val intent = Intent(this, ScreenRecordService::class.java).apply {
@@ -177,13 +203,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val filter = IntentFilter(ScreenRecordService.ACTION_STATE_CHANGED)
+        val filter = IntentFilter().apply {
+            addAction(ScreenRecordService.ACTION_STATE_CHANGED)
+            addAction(ScreenRecordService.ACTION_SCREENSHOT_READY)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(stateReceiver, filter)
         }
         refreshDynamicState()
+        checkPendingRegionCrop()
     }
 
     override fun onPause() {
@@ -412,9 +442,9 @@ class MainActivity : AppCompatActivity() {
     private fun buildShotCard(): LinearLayout = makeToggleCard(
         iconRes = R.drawable.ic_camera,
         title = "Screenshot",
-        subtitle = "Save PNG",
+        subtitle = "Full / Region",
         iconTint = textPrimary,
-        onClick = { startScreenshotFlow() }
+        onClick = { showScreenshotModeDialog() }
     )
 
     private fun makeToggleCard(
@@ -562,7 +592,7 @@ class MainActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58))
 
         addView(footerItem(R.drawable.ic_list, "Videos") { showLibraryDialog() })
-        addView(footerItem(R.drawable.ic_camera, "Screenshot") { startScreenshotFlow() })
+        addView(footerItem(R.drawable.ic_camera, "Screenshot") { showScreenshotModeDialog() })
         addView(footerItem(R.drawable.ic_nav_settings, "Settings") { showSettingsDialog() })
     }
 
@@ -708,7 +738,22 @@ class MainActivity : AppCompatActivity() {
         startCountdownOrProjection(isScreenshot = false)
     }
 
-    private fun startScreenshotFlow() {
+    private fun showScreenshotModeDialog() {
+        val options = arrayOf(
+            "Full Screen & Copy",
+            "Select Region & Copy"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Screenshot Mode")
+            .setItems(options) { _, which ->
+                startScreenshotFlow(selectRegion = which == 1)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startScreenshotFlow(selectRegion: Boolean = false) {
+        pendingRegionScreenshot = selectRegion
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasPermission(Manifest.permission.POST_NOTIFICATIONS)
         ) {
@@ -717,6 +762,251 @@ class MainActivity : AppCompatActivity() {
             return
         }
         startCountdownOrProjection(isScreenshot = true)
+    }
+
+    private fun checkPendingRegionCrop() {
+        val path = RecordingState.pendingCropPath ?: return
+        RecordingState.pendingCropPath = null
+        val file = File(path)
+        if (!file.exists()) return
+        val fullBmp = try {
+            BitmapFactory.decodeFile(path)
+        } catch (_: Exception) {
+            null
+        }
+        if (fullBmp == null) {
+            file.delete()
+            Toast.makeText(this, "Could not load captured screenshot", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showRegionCropDialog(fullBmp, file)
+    }
+
+    private fun showRegionCropDialog(fullBmp: Bitmap, tempFile: File) {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val cropView = RegionCropView(this, fullBmp)
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0A0D14"))
+            addView(
+                cropView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#CC14171F"))
+            setPadding(dp(12), dp(14), dp(12), dp(10))
+        }
+        topBar.addView(TextView(this).apply {
+            text = "Drag to select region"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        fun makeActionBtn(label: String, bgHex: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor(bgHex))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) }
+            setOnClickListener { onClick() }
+        }
+
+        fun finishAndCleanup() {
+            tempFile.delete()
+            if (!fullBmp.isRecycled) fullBmp.recycle()
+            dialog.dismiss()
+        }
+
+        fun saveAndCopy(bitmapToSave: Bitmap) {
+            val fileName = "SR_Shot_${System.currentTimeMillis()}.png"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SRMaster")
+                }
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    bitmapToSave.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                val copied = try {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "SR Master Screenshot", uri))
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                RecordingState.lastSavedName = fileName
+                RecordingState.statusMessage = if (copied) "Copied & saved $fileName" else "Saved $fileName"
+                Toast.makeText(
+                    this,
+                    if (copied) "Region screenshot copied to clipboard" else "Region screenshot saved",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        topBar.addView(makeActionBtn("Full", "#2C3340") {
+            saveAndCopy(fullBmp)
+            finishAndCleanup()
+        })
+        topBar.addView(makeActionBtn("Copy", "#2563EB") {
+            val rect = cropView.getSelectedBitmapRect()
+            if (rect == null) {
+                Toast.makeText(this, "Drag across the image to select a region", Toast.LENGTH_SHORT).show()
+                return@makeActionBtn
+            }
+            val cropped = Bitmap.createBitmap(fullBmp, rect.left, rect.top, rect.width(), rect.height())
+            saveAndCopy(cropped)
+            if (cropped !== fullBmp && !cropped.isRecycled) cropped.recycle()
+            finishAndCleanup()
+        })
+        topBar.addView(makeActionBtn("Cancel", "#3B2428") {
+            finishAndCleanup()
+        })
+
+        container.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        )
+
+        dialog.setContentView(container)
+        dialog.setOnCancelListener {
+            tempFile.delete()
+            if (!fullBmp.isRecycled) fullBmp.recycle()
+        }
+        dialog.show()
+    }
+
+    private class RegionCropView(context: Context, private val bitmap: Bitmap) : View(context) {
+        private val dimPaint = Paint().apply { color = Color.parseColor("#99080A10") }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2563EB")
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+        private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E61C1C1E") }
+        private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            textSize = 32f
+            typeface = Typeface.MONOSPACE
+        }
+
+        private val imageRect = RectF()
+        private var startX = 0f
+        private var startY = 0f
+        private var curX = 0f
+        private var curY = 0f
+        private var hasSelection = false
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            val availW = w.toFloat().coerceAtLeast(1f)
+            val availH = h.toFloat().coerceAtLeast(1f)
+            val scale = min(availW / bitmap.width.toFloat(), availH / bitmap.height.toFloat())
+            val drawW = bitmap.width * scale
+            val drawH = bitmap.height * scale
+            val left = (availW - drawW) / 2f
+            val top = (availH - drawH) / 2f
+            imageRect.set(left, top, left + drawW, top + drawH)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawBitmap(bitmap, null, imageRect, null)
+            if (!hasSelection) {
+                canvas.drawRect(imageRect, dimPaint)
+                return
+            }
+            val sel = currentSelRect()
+            // Dim outside selection using 4 surrounding strips
+            canvas.drawRect(imageRect.left, imageRect.top, imageRect.right, sel.top, dimPaint)
+            canvas.drawRect(imageRect.left, sel.bottom, imageRect.right, imageRect.bottom, dimPaint)
+            canvas.drawRect(imageRect.left, sel.top, sel.left, sel.bottom, dimPaint)
+            canvas.drawRect(sel.right, sel.top, imageRect.right, sel.bottom, dimPaint)
+            canvas.drawRect(sel, borderPaint)
+
+            getSelectedBitmapRect()?.let { px ->
+                val label = "${px.width()} × ${px.height()}"
+                val tw = badgeTextPaint.measureText(label)
+                val bx = sel.left
+                val by = max(imageRect.top + 8f, sel.top - 52f)
+                canvas.drawRoundRect(bx, by, bx + tw + 24f, by + 42f, 8f, 8f, badgeBgPaint)
+                canvas.drawText(label, bx + 12f, by + 31f, badgeTextPaint)
+            }
+        }
+
+        private fun currentSelRect(): RectF {
+            val l = min(startX, curX).coerceIn(imageRect.left, imageRect.right)
+            val r = max(startX, curX).coerceIn(imageRect.left, imageRect.right)
+            val t = min(startY, curY).coerceIn(imageRect.top, imageRect.bottom)
+            val b = max(startY, curY).coerceIn(imageRect.top, imageRect.bottom)
+            return RectF(l, t, r, b)
+        }
+
+        fun getSelectedBitmapRect(): android.graphics.Rect? {
+            if (!hasSelection || imageRect.width() <= 1f || imageRect.height() <= 1f) return null
+            val sel = currentSelRect()
+            if (sel.width() < 12f || sel.height() < 12f) return null
+            val sx = bitmap.width.toFloat() / imageRect.width()
+            val sy = bitmap.height.toFloat() / imageRect.height()
+            val left = ((sel.left - imageRect.left) * sx).roundToInt().coerceIn(0, bitmap.width - 2)
+            val top = ((sel.top - imageRect.top) * sy).roundToInt().coerceIn(0, bitmap.height - 2)
+            val right = ((sel.right - imageRect.left) * sx).roundToInt().coerceIn(left + 2, bitmap.width)
+            val bottom = ((sel.bottom - imageRect.top) * sy).roundToInt().coerceIn(top + 2, bitmap.height)
+            return android.graphics.Rect(left, top, right, bottom)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x.coerceIn(imageRect.left, imageRect.right)
+                    startY = event.y.coerceIn(imageRect.top, imageRect.bottom)
+                    curX = startX
+                    curY = startY
+                    hasSelection = true
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    curX = event.x.coerceIn(imageRect.left, imageRect.right)
+                    curY = event.y.coerceIn(imageRect.top, imageRect.bottom)
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (abs(curX - startX) < 12f || abs(curY - startY) < 12f) {
+                        hasSelection = false
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
     }
 
     private fun startCountdownOrProjection(isScreenshot: Boolean) {

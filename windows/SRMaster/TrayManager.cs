@@ -67,6 +67,7 @@ internal sealed class TrayManager : IDisposable
     private readonly ToolStripMenuItem _recordItem;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly ToolStripMenuItem _shotItem;
+    private readonly ToolStripMenuItem _regionShotItem;
     private readonly ToolStripMenuItem _toolsItem;
     private readonly ToolStripMenuItem _videosItem;
     private readonly ToolStripMenuItem _shotsDirItem;
@@ -79,6 +80,7 @@ internal sealed class TrayManager : IDisposable
         Action onToggleRecord,
         Action onTogglePause,
         Action onScreenshot,
+        Action onRegionScreenshot,
         Action onToggleTools,
         Action onOpenVideos,
         Action onOpenShots,
@@ -100,7 +102,8 @@ internal sealed class TrayManager : IDisposable
         _recordItem = MakeItem("Start Recording", onToggleRecord);
         _pauseItem = MakeItem("Pause Recording", onTogglePause);
         _pauseItem.Visible = false;
-        _shotItem = MakeItem("Screenshot (PNG)", onScreenshot);
+        _shotItem = MakeItem("Screenshot & Copy (PNG)", onScreenshot);
+        _regionShotItem = MakeItem("Screenshot — Select Region...", onRegionScreenshot);
         _toolsItem = MakeItem("Toggle Drawing Toolbar", onToggleTools);
         _videosItem = MakeItem("Open Videos Folder", onOpenVideos);
         _shotsDirItem = MakeItem("Open Screenshots Folder", onOpenShots);
@@ -113,6 +116,7 @@ internal sealed class TrayManager : IDisposable
         menu.Items.Add(_recordItem);
         menu.Items.Add(_pauseItem);
         menu.Items.Add(_shotItem);
+        menu.Items.Add(_regionShotItem);
         menu.Items.Add(_toolsItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_videosItem);
@@ -176,13 +180,16 @@ internal sealed class TrayManager : IDisposable
     {
         if (_balloonShown) return;
         _balloonShown = true;
+        ShowNotice(
+            "SR Master is still running",
+            "Find SR Master in the system tray (^). Click to open or right-click to exit.");
+    }
+
+    public void ShowNotice(string title, string message, int timeoutMs = 2200)
+    {
         try
         {
-            _notifyIcon.ShowBalloonTip(
-                2200,
-                "SR Master is still running",
-                "Find SR Master in the system tray (^). Click to open or right-click to exit.",
-                ToolTipIcon.Info);
+            _notifyIcon.ShowBalloonTip(timeoutMs, title, message, ToolTipIcon.Info);
         }
         catch { }
     }

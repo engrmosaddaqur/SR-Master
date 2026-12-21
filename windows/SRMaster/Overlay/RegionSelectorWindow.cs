@@ -22,9 +22,9 @@ public sealed class RegionSelectorWindow : Window
 
     public Rect? SelectedPhysicalBounds { get; private set; }
 
-    public RegionSelectorWindow()
+    public RegionSelectorWindow(string? hintText = null)
     {
-        Title = "Select Recording Region";
+        Title = "Select Region";
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = new SolidColorBrush(Color.FromArgb(0x58, 0x0A, 0x0E, 0x16));
@@ -41,9 +41,9 @@ public sealed class RegionSelectorWindow : Window
 
         _selectionBox = new Rectangle
         {
-            Stroke = new SolidColorBrush(Color.FromRgb(0x0E, 0xA5, 0xE9)),
+            Stroke = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
             StrokeThickness = 2,
-            Fill = new SolidColorBrush(Color.FromArgb(0x22, 0x0E, 0xA5, 0xE9)),
+            Fill = new SolidColorBrush(Color.FromArgb(0x20, 0x25, 0x63, 0xEB)),
             Visibility = Visibility.Collapsed
         };
 
@@ -57,7 +57,7 @@ public sealed class RegionSelectorWindow : Window
         _sizeBadge = new Border
         {
             Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x1E)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x0E, 0xA5, 0xE9)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 3, 8, 3),
@@ -74,7 +74,7 @@ public sealed class RegionSelectorWindow : Window
             Padding = new Thickness(16, 8, 16, 8),
             Child = new TextBlock
             {
-                Text = "Drag to select recording region  ·  Esc to cancel",
+                Text = string.IsNullOrWhiteSpace(hintText) ? "Drag to select recording region  ·  Esc to cancel" : hintText,
                 Foreground = Brushes.White,
                 FontSize = 12.5,
                 FontWeight = FontWeights.Medium

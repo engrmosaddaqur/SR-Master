@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, Download, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { Camera, Copy, Crop, Download, Image as ImageIcon, Trash2 } from 'lucide-react';
 import type { AppSettings, MediaRecordMeta, ScreenshotFormat } from '../types';
 import { formatBytes, formatDate } from '../utils/format';
 
@@ -8,7 +8,9 @@ interface ScreenshotViewProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   records: MediaRecordMeta[];
   onTakeScreenshot: (format: ScreenshotFormat) => Promise<void>;
+  onTakeRegionScreenshot: (format: ScreenshotFormat) => Promise<void>;
   onOpenRecord: (record: MediaRecordMeta) => void;
+  onCopyRecord: (record: MediaRecordMeta) => void;
   onDownloadRecord: (record: MediaRecordMeta) => void;
   onDeleteRecord: (record: MediaRecordMeta) => void;
 }
@@ -18,7 +20,9 @@ export function ScreenshotView({
   onUpdateSettings,
   records,
   onTakeScreenshot,
+  onTakeRegionScreenshot,
   onOpenRecord,
+  onCopyRecord,
   onDownloadRecord,
   onDeleteRecord,
 }: ScreenshotViewProps) {
@@ -34,13 +38,22 @@ export function ScreenshotView({
     }
   };
 
+  const handleRegionCapture = async () => {
+    setCapturing(true);
+    try {
+      await onTakeRegionScreenshot(settings.defaultScreenshotFormat);
+    } finally {
+      setCapturing(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#191D24] p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-[#F4F5F7]">Screenshot Tool</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-[#A3AAB5]">
-            Grab a crisp full-screen, window, or browser tab image saved instantly as PNG or JPG.
+            Grab a crisp full-screen, window, or browser tab image — saved as PNG or JPG and automatically copied to your clipboard.
           </p>
         </div>
 
@@ -61,6 +74,16 @@ export function ScreenshotView({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            disabled={capturing}
+            onClick={handleRegionCapture}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+          >
+            <Crop className="w-4 h-4" />
+            Select Region
+          </button>
 
           <button
             type="button"
@@ -131,8 +154,18 @@ export function ScreenshotView({
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
+                    onClick={() => onCopyRecord(shot)}
+                    aria-label="Copy screenshot to clipboard"
+                    title="Copy to clipboard"
+                    className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
+                  >
+                    <Copy className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onDownloadRecord(shot)}
                     aria-label="Download screenshot"
+                    title="Download"
                     className="p-2 rounded-lg text-slate-600 dark:text-[#A3AAB5] hover:bg-slate-100 dark:hover:bg-[#222833] cursor-pointer"
                   >
                     <Download className="w-4 h-4" />

@@ -28,7 +28,12 @@ import {
   selectVideoCodec,
   triggerDownload,
 } from '../utils/format';
-import { generateAudioThumbnail, generateVideoThumbnail, captureFrameFromElement } from '../utils/mediaTools';
+import {
+  generateAudioThumbnail,
+  generateVideoThumbnail,
+  captureFrameFromElement,
+  copyImageBlobToClipboard,
+} from '../utils/mediaTools';
 
 interface ClickRipple {
   x: number;
@@ -1158,7 +1163,12 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         sourceLabel: activeInfo?.label || 'Live Recording Frame',
         blob,
       });
-      onNotice(`Captured screenshot "${name}.${s.defaultScreenshotFormat}".`);
+      const copied = await copyImageBlobToClipboard(blob);
+      onNotice(
+        copied
+          ? `Copied to clipboard & saved "${name}.${s.defaultScreenshotFormat}".`
+          : `Captured screenshot "${name}.${s.defaultScreenshotFormat}".`
+      );
       return true;
     } catch {
       onError('Could not capture snapshot from current stream.');

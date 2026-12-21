@@ -45,6 +45,7 @@ import {
 import {
   captureFrameFromElement,
   captureOneShotScreenshot,
+  copyImageBlobToClipboard,
   generateAudioThumbnail,
   generateVideoThumbnail,
 } from './utils/mediaTools';
@@ -58,6 +59,7 @@ import { BlueprintsView } from './components/BlueprintsView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaPreviewModal } from './components/MediaPreviewModal';
+import { RegionCropModal } from './components/RegionCropModal';
 
 const APP_ICON_SRC = '/sr-master-icon.png';
 
@@ -110,6 +112,11 @@ export default function App() {
     screenshotCount: 0,
   });
   const [previewRecord, setPreviewRecord] = useState<MediaRecordFull | null>(null);
+  const [pendingRegionShot, setPendingRegionShot] = useState<{
+    blob: Blob;
+    format: ScreenshotFormat;
+    sourceLabel: string;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MediaRecordMeta | null>(null);
   const [toolsRecordId, setToolsRecordId] = useState<string | null>(null);
   const [stealthMode, setStealthMode] = useState(false);
@@ -208,7 +215,12 @@ export default function App() {
           sourceLabel: result.sourceLabel,
           blob: result.blob,
         });
-        onNotice(`Saved screenshot "${name}.${format}".`);
+        const copied = await copyImageBlobToClipboard(result.blob);
+        onNotice(
+          copied
+            ? `Copied to clipboard & saved "${name}.${format}".`
+            : `Saved screenshot "${name}.${format}".`
+        );
       } catch (err) {
         if (err instanceof Error && err.name === 'NotAllowedError') {
           onError('Screenshot permission was cancelled.');
@@ -218,6 +230,67 @@ export default function App() {
       }
     },
     [handleMediaSaved, onError, onNotice, settings.fileNamePrefix, settings.screenshotQuality]
+  );
+
+  const handleTakeRegionScreenshot = useCallback(
+    async (format: ScreenshotFormat) => {
+      try {
+        const result = await captureOneShotScreenshot('png', 1);
+        setPendingRegionShot({
+          blob: result.blob,
+          format,
+          sourceLabel: result.sourceLabel,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          onError('Screenshot permission was cancelled.');
+        } else {
+          onError(err instanceof Error ? err.message : 'Screenshot capture failed.');
+        }
+      }
+    },
+    [onError]
+  );
+
+  const handleConfirmRegionCrop = useCallback(
+    async (result: {
+      blob: Blob;
+      thumbnailDataUrl: string;
+      width: number;
+      height: number;
+      sourceLabel: string;
+    }) => {
+      if (!pendingRegionShot) return;
+      const format = pendingRegionShot.format;
+      setPendingRegionShot(null);
+      try {
+        const name = buildDefaultFileName(settings.fileNamePrefix, 'screenshot');
+        await handleMediaSaved({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          kind: 'screenshot',
+          name,
+          mimeType: format === 'jpg' ? 'image/jpeg' : 'image/png',
+          extension: format,
+          size: result.blob.size,
+          duration: 0,
+          width: result.width,
+          height: result.height,
+          createdAt: Date.now(),
+          thumbnailDataUrl: result.thumbnailDataUrl,
+          sourceLabel: result.sourceLabel,
+          blob: result.blob,
+        });
+        const copied = await copyImageBlobToClipboard(result.blob);
+        onNotice(
+          copied
+            ? `Copied region to clipboard & saved "${name}.${format}".`
+            : `Saved region screenshot "${name}.${format}".`
+        );
+      } catch {
+        onError('Failed to save cropped screenshot.');
+      }
+    },
+    [handleMediaSaved, onError, onNotice, pendingRegionShot, settings.fileNamePrefix]
   );
 
   // Focused studio hotkeys
@@ -294,6 +367,27 @@ export default function App() {
     [onError]
   );
 
+  const handleCopyRecord = useCallback(
+    async (meta: MediaRecordMeta) => {
+      try {
+        const full = await getMediaRecord(meta.id);
+        if (!full) {
+          onError('Media file not found.');
+          return;
+        }
+        const copied = await copyImageBlobToClipboard(full.blob);
+        if (copied) {
+          onNotice(`Copied "${full.name}" to clipboard.`);
+        } else {
+          onError('Clipboard image copy is blocked by this browser context.');
+        }
+      } catch {
+        onError('Failed to copy image to clipboard.');
+      }
+    },
+    [onError, onNotice]
+  );
+
   const handleRenameRecord = useCallback(
     async (id: string, newName: string) => {
       try {
@@ -350,7 +444,12 @@ export default function App() {
           sourceLabel: `Frame from ${sourceRecord.name}`,
           blob,
         });
-        onNotice(`Saved screenshot "${name}.${fmt}".`);
+        const copied = await copyImageBlobToClipboard(blob);
+        onNotice(
+          copied
+            ? `Copied to clipboard & saved "${name}.${fmt}".`
+            : `Saved screenshot "${name}.${fmt}".`
+        );
       } catch {
         onError('Failed to capture frame from video.');
       }
@@ -722,7 +821,9 @@ export default function App() {
               onUpdateSettings={updateSettings}
               records={records}
               onTakeScreenshot={handleTakeScreenshot}
+              onTakeRegionScreenshot={handleTakeRegionScreenshot}
               onOpenRecord={(r) => void handleOpenRecord(r)}
+              onCopyRecord={(r) => void handleCopyRecord(r)}
               onDownloadRecord={(r) => void handleDownloadRecord(r)}
               onDeleteRecord={(r) => setDeleteTarget(r)}
             />
@@ -831,6 +932,18 @@ export default function App() {
         onCaptureFrame={handleCaptureFrameFromModal}
         onEditInTools={handleEditInTools}
       />
+
+      {/* Region Selection Cropper Modal */}
+      {pendingRegionShot && (
+        <RegionCropModal
+          imageBlob={pendingRegionShot.blob}
+          format={pendingRegionShot.format}
+          quality={settings.screenshotQuality}
+          sourceLabel={pendingRegionShot.sourceLabel}
+          onConfirm={(res) => void handleConfirmRegionCrop(res)}
+          onCancel={() => setPendingRegionShot(null)}
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       {deleteTarget && (
