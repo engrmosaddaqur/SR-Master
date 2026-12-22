@@ -23,6 +23,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
@@ -33,6 +34,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import com.mosaddaq.srmaster.MainActivity
 import com.mosaddaq.srmaster.R
+import com.mosaddaq.srmaster.capture.QuickShotActivity
 import com.mosaddaq.srmaster.capture.RecordingState
 import com.mosaddaq.srmaster.capture.ScreenRecordService
 import kotlin.math.abs
@@ -62,9 +64,15 @@ class FloatingOverlayService : Service() {
     private var toolsAutoHidden = false
     private var savedToolsX: Int? = null
     private var savedToolsY: Int? = null
+    private var savedBubbleX: Int? = null
+    private var savedBubbleY: Int? = null
     private var lastToolbarWidthPx: Int = 0
     private var lastMenuIsRecording = false
     private var lastMenuIsPaused = false
+    private var quickScreenshotInProgress = false
+    private var lastBubbleTapMs = 0L
+    private var singleTapRunnable: Runnable? = null
+    private var pendingRestoreRunnable: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var autoFadeRunnable: Runnable? = null
 
@@ -188,7 +196,9 @@ class FloatingOverlayService : Service() {
         const val ACTION_HIDE_BUBBLE = "com.mosaddaq.srmaster.OVERLAY_HIDE"
         const val ACTION_TOGGLE_TOOLS = "com.mosaddaq.srmaster.OVERLAY_TOGGLE_TOOLS"
         const val ACTION_STOP_OVERLAY = "com.mosaddaq.srmaster.OVERLAY_STOP"
+        const val ACTION_RESTORE_BUBBLE_DELAYED = "com.mosaddaq.srmaster.OVERLAY_RESTORE_DELAYED"
         const val EXTRA_REGION_MODE = "region_mode"
+        const val EXTRA_RESTORE_DELAY_MS = "restore_delay_ms"
 
         fun startForRecording(context: Context, regionMode: String = "fullscreen") {
             if (!Settings.canDrawOverlays(context)) return
@@ -196,6 +206,16 @@ class FloatingOverlayService : Service() {
                 action = ACTION_SHOW_BUBBLE
                 putExtra(EXTRA_REGION_MODE, regionMode)
             })
+        }
+
+        fun restoreBubbleAfterDelay(context: Context, delayMs: Long = 1000L) {
+            if (!Settings.canDrawOverlays(context)) return
+            try {
+                context.startService(Intent(context, FloatingOverlayService::class.java).apply {
+                    action = ACTION_RESTORE_BUBBLE_DELAYED
+                    putExtra(EXTRA_RESTORE_DELAY_MS, delayMs)
+                })
+            } catch (_: Exception) {}
         }
 
         fun toggleTools(context: Context) {
@@ -228,17 +248,29 @@ class FloatingOverlayService : Service() {
         }
         when (intent?.action) {
             ACTION_SHOW_BUBBLE -> {
+                cancelPendingRestore()
+                quickScreenshotInProgress = false
                 showBubble()
             }
             ACTION_HIDE_BUBBLE -> {
+                cancelPendingRestore()
+                cancelPendingSingleTap()
+                quickScreenshotInProgress = false
                 closeMenu()
                 removeBubble()
+            }
+            ACTION_RESTORE_BUBBLE_DELAYED -> {
+                val delayMs = intent.getLongExtra(EXTRA_RESTORE_DELAY_MS, 1000L).coerceAtLeast(0L)
+                scheduleBubbleRestore(delayMs)
             }
             ACTION_TOGGLE_TOOLS -> {
                 showBubble()
                 if (toolsOpen) closeTools() else openTools()
             }
             ACTION_STOP_OVERLAY -> {
+                cancelPendingRestore()
+                cancelPendingSingleTap()
+                quickScreenshotInProgress = false
                 removeAllViews()
                 stopSelf()
             }
@@ -438,10 +470,11 @@ class FloatingOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dm.widthPixels - size - dp(8)
-            y = dp(90)
+            x = (savedBubbleX ?: (dm.widthPixels - size - dp(8))).coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
+            y = (savedBubbleY ?: dp(90)).coerceIn(dp(24), (dm.heightPixels - size - dp(24)).coerceAtLeast(dp(24)))
         }
 
+        val doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(250L, 450L)
         var downRawX = 0f
         var downRawY = 0f
         var startX = 0
@@ -463,10 +496,16 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downRawX).toInt()
                     val dy = (ev.rawY - downRawY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        moved = true
+                        cancelPendingSingleTap()
+                        lastBubbleTapMs = 0L
+                    }
                     if (moved) {
-                        params.x = (startX + dx).coerceIn(0, dm.widthPixels - size)
-                        params.y = (startY + dy).coerceIn(dp(24), dm.heightPixels - size - dp(24))
+                        params.x = (startX + dx).coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
+                        params.y = (startY + dy).coerceIn(dp(24), (dm.heightPixels - size - dp(24)).coerceAtLeast(dp(24)))
+                        savedBubbleX = params.x
+                        savedBubbleY = params.y
                         safeUpdate(view, params)
                         if (menuOpen) closeMenu()
                     }
@@ -474,19 +513,41 @@ class FloatingOverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        if (toolsAutoHidden && !RecordingState.isRecording && !toolsOpen) {
-                            closeMenu()
-                            openTools()
-                        } else if (menuOpen) {
-                            closeMenu()
+                        val now = System.currentTimeMillis()
+                        if (now - lastBubbleTapMs <= doubleTapTimeoutMs) {
+                            cancelPendingSingleTap()
+                            lastBubbleTapMs = 0L
+                            onBubbleDoubleTap()
+                            return@setOnTouchListener true
                         } else {
-                            openMenu()
+                            lastBubbleTapMs = now
+                            cancelPendingSingleTap()
+                            val tapAction = Runnable {
+                                singleTapRunnable = null
+                                lastBubbleTapMs = 0L
+                                if (toolsAutoHidden && !RecordingState.isRecording && !toolsOpen) {
+                                    closeMenu()
+                                    openTools()
+                                } else if (menuOpen) {
+                                    closeMenu()
+                                } else {
+                                    openMenu()
+                                }
+                            }
+                            singleTapRunnable = tapAction
+                            mainHandler.postDelayed(tapAction, doubleTapTimeoutMs)
                         }
                     } else {
                         val mid = dm.widthPixels / 2
                         params.x = if (params.x + size / 2 >= mid) dm.widthPixels - size - dp(8) else dp(8)
+                        savedBubbleX = params.x
+                        savedBubbleY = params.y
                         safeUpdate(view, params)
                     }
+                    scheduleFade()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
                     scheduleFade()
                     true
                 }
@@ -499,6 +560,59 @@ class FloatingOverlayService : Service() {
         refreshBubbleAppearance()
         safeAdd(view, params)
         scheduleFade()
+    }
+
+    private fun cancelPendingSingleTap() {
+        singleTapRunnable?.let { mainHandler.removeCallbacks(it) }
+        singleTapRunnable = null
+    }
+
+    private fun cancelPendingRestore() {
+        pendingRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRestoreRunnable = null
+    }
+
+    private fun scheduleBubbleRestore(delayMs: Long) {
+        cancelPendingRestore()
+        val r = Runnable {
+            pendingRestoreRunnable = null
+            quickScreenshotInProgress = false
+            showBubble()
+        }
+        pendingRestoreRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun onBubbleDoubleTap() {
+        if (quickScreenshotInProgress) return
+        quickScreenshotInProgress = true
+        cancelPendingRestore()
+        savedBubbleX = bubbleParams?.x ?: savedBubbleX
+        savedBubbleY = bubbleParams?.y ?: savedBubbleY
+        closeMenu()
+        closePopups()
+        // Immediately remove bubble so it is completely absent from the screenshot
+        removeBubble()
+
+        // Wait briefly for SurfaceFlinger to render a clean frame without the bubble
+        mainHandler.postDelayed({
+            try {
+                if (RecordingState.isRecording) {
+                    startService(Intent(this, ScreenRecordService::class.java).apply {
+                        action = ScreenRecordService.ACTION_QUICK_SCREENSHOT
+                    })
+                } else {
+                    startActivity(Intent(this, QuickShotActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                        )
+                    })
+                }
+            } catch (_: Exception) {
+                scheduleBubbleRestore(1000L)
+            }
+        }, 140L)
     }
 
     private fun refreshBubbleAppearance() {
@@ -1480,6 +1594,8 @@ class FloatingOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        cancelPendingSingleTap()
+        cancelPendingRestore()
         removeAllViews()
         try { unregisterReceiver(stateReceiver) } catch (_: IllegalArgumentException) {}
         super.onDestroy()

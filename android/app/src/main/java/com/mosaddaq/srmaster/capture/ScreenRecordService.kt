@@ -78,6 +78,7 @@ class ScreenRecordService : Service() {
         const val ACTION_RESUME = "com.mosaddaq.srmaster.ACTION_RESUME"
         const val ACTION_STOP = "com.mosaddaq.srmaster.ACTION_STOP"
         const val ACTION_SCREENSHOT = "com.mosaddaq.srmaster.ACTION_SCREENSHOT"
+        const val ACTION_QUICK_SCREENSHOT = "com.mosaddaq.srmaster.ACTION_QUICK_SCREENSHOT"
         const val ACTION_SCREENSHOT_READY = "com.mosaddaq.srmaster.ACTION_SCREENSHOT_READY"
         const val ACTION_STATE_CHANGED = "com.mosaddaq.srmaster.ACTION_STATE_CHANGED"
         const val EXTRA_RESULT_CODE = "result_code"
@@ -89,6 +90,7 @@ class ScreenRecordService : Service() {
         const val EXTRA_MIC = "mic_enabled"
         const val EXTRA_REGION_MODE = "region_mode"
         const val EXTRA_SELECT_REGION = "select_region"
+        const val EXTRA_RESTORE_BUBBLE = "restore_bubble"
     }
 
     override fun onCreate() {
@@ -100,6 +102,7 @@ class ScreenRecordService : Service() {
         when (intent?.action) {
             ACTION_START -> startCapture(intent)
             ACTION_SCREENSHOT -> captureScreenshot(intent)
+            ACTION_QUICK_SCREENSHOT -> captureQuickScreenshotWhileRecording()
             ACTION_PAUSE -> pauseCapture()
             ACTION_RESUME -> resumeCapture()
             ACTION_STOP -> stopCaptureAndSelf()
@@ -238,6 +241,81 @@ class ScreenRecordService : Service() {
         }
     }
 
+    private fun captureQuickScreenshotWhileRecording() {
+        val projection = mediaProjection
+        if (!isRecording || projection == null) {
+            FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+            return
+        }
+
+        val dm = resources.displayMetrics
+        val width = dm.widthPixels.coerceAtLeast(1)
+        val height = dm.heightPixels.coerceAtLeast(1)
+        val dpi = dm.densityDpi
+
+        var tempReader: ImageReader? = null
+        var tempDisplay: VirtualDisplay? = null
+
+        fun finishTempCapture() {
+            try { tempDisplay?.release() } catch (_: Exception) {}
+            try { tempReader?.close() } catch (_: Exception) {}
+            tempDisplay = null
+            tempReader = null
+            broadcastState()
+            FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+        }
+
+        try {
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            tempReader = reader
+            tempDisplay = projection.createVirtualDisplay(
+                "SRMasterQuickShot",
+                width,
+                height,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                mainHandler
+            )
+            acquireFrameWithRetry(
+                reader = reader,
+                width = width,
+                height = height,
+                attemptsLeft = 8,
+                initialDelayMs = 180L,
+                retryDelayMs = 90L,
+                onFrame = { bmp ->
+                    try {
+                        saveAndCopyFullBitmap(bmp)
+                    } catch (_: Exception) {
+                        RecordingState.statusMessage = "Save screenshot failed"
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                        finishTempCapture()
+                    }
+                },
+                onTimeout = {
+                    RecordingState.statusMessage = "Screenshot timed out"
+                    mainHandler.post {
+                        Toast.makeText(applicationContext, "Screenshot failed — try again", Toast.LENGTH_SHORT).show()
+                    }
+                    finishTempCapture()
+                }
+            )
+        } catch (_: Exception) {
+            RecordingState.statusMessage = "Screenshot unavailable during recording"
+            mainHandler.post {
+                Toast.makeText(
+                    applicationContext,
+                    "Stop recording to capture on this Android version",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            finishTempCapture()
+        }
+    }
+
     private fun captureScreenshot(intent: Intent) {
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -250,13 +328,17 @@ class ScreenRecordService : Service() {
             buildNotification("Capturing screenshot..."),
             serviceType
         )
-        // Temporarily hide floating button so screenshot stays clean
-        FloatingOverlayService.stopOverlay(this)
+        val restoreBubble = intent.getBooleanExtra(EXTRA_RESTORE_BUBBLE, false)
+        // Temporarily hide floating button so screenshot stays clean (keep overlay service alive if restoring bubble)
+        if (!restoreBubble) {
+            FloatingOverlayService.stopOverlay(this)
+        }
 
         val selectRegion = intent.getBooleanExtra(EXTRA_SELECT_REGION, false)
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
         val resultData = extractResultData(intent)
         if (resultData == null) {
+            if (restoreBubble) FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -273,7 +355,11 @@ class ScreenRecordService : Service() {
                 ?: throw IllegalStateException("MediaProjection unavailable")
             mediaProjection = projection
             projection.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() = cleanupScreenshotAndStop()
+                override fun onStop() {
+                    if (mediaProjection != null) {
+                        cleanupScreenshotAndStop(restoreBubble)
+                    }
+                }
             }, mainHandler)
 
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
@@ -289,40 +375,73 @@ class ScreenRecordService : Service() {
                 mainHandler
             )
 
-            mainHandler.postDelayed({
-                saveScreenshotFrame(reader, width, height, selectRegion)
-            }, 350L)
+            acquireFrameWithRetry(
+                reader = reader,
+                width = width,
+                height = height,
+                attemptsLeft = 8,
+                initialDelayMs = 350L,
+                retryDelayMs = 90L,
+                onFrame = { bmp ->
+                    handleCapturedScreenshotBitmap(bmp, selectRegion, restoreBubble)
+                },
+                onTimeout = {
+                    RecordingState.statusMessage = "Screenshot timed out"
+                    broadcastState()
+                    cleanupScreenshotAndStop(restoreBubble)
+                }
+            )
         } catch (ex: Exception) {
             RecordingState.statusMessage = "Screenshot failed"
             broadcastState()
-            cleanupScreenshotAndStop()
+            cleanupScreenshotAndStop(restoreBubble)
         }
     }
 
-    private fun saveScreenshotFrame(reader: ImageReader, width: Int, height: Int, selectRegion: Boolean) {
-        try {
-            val image = reader.acquireLatestImage()
-            if (image == null) {
-                RecordingState.statusMessage = "Screenshot timed out"
-                broadcastState()
-                cleanupScreenshotAndStop()
-                return
+    private fun acquireFrameWithRetry(
+        reader: ImageReader,
+        width: Int,
+        height: Int,
+        attemptsLeft: Int,
+        initialDelayMs: Long,
+        retryDelayMs: Long,
+        onFrame: (Bitmap) -> Unit,
+        onTimeout: () -> Unit
+    ) {
+        fun tryRead(remaining: Int) {
+            val image = try { reader.acquireLatestImage() } catch (_: Exception) { null }
+            if (image != null) {
+                try {
+                    val plane = image.planes[0]
+                    val buffer = plane.buffer
+                    val pixelStride = plane.pixelStride
+                    val rowStride = plane.rowStride
+                    val rowPadding = rowStride - pixelStride * width
+                    val rawBmp = Bitmap.createBitmap(
+                        width + rowPadding / pixelStride,
+                        height,
+                        Bitmap.Config.ARGB_8888
+                    )
+                    rawBmp.copyPixelsFromBuffer(buffer)
+                    val cropped = Bitmap.createBitmap(rawBmp, 0, 0, width, height)
+                    if (cropped !== rawBmp) rawBmp.recycle()
+                    onFrame(cropped)
+                } catch (_: Exception) {
+                    onTimeout()
+                } finally {
+                    try { image.close() } catch (_: Exception) {}
+                }
+            } else if (remaining > 0) {
+                mainHandler.postDelayed({ tryRead(remaining - 1) }, retryDelayMs)
+            } else {
+                onTimeout()
             }
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * width
-            val rawBmp = Bitmap.createBitmap(
-                width + rowPadding / pixelStride,
-                height,
-                Bitmap.Config.ARGB_8888
-            )
-            rawBmp.copyPixelsFromBuffer(buffer)
-            image.close()
-            val cropped = Bitmap.createBitmap(rawBmp, 0, 0, width, height)
-            if (cropped !== rawBmp) rawBmp.recycle()
+        }
+        mainHandler.postDelayed({ tryRead(attemptsLeft) }, initialDelayMs)
+    }
 
+    private fun handleCapturedScreenshotBitmap(cropped: Bitmap, selectRegion: Boolean, restoreBubble: Boolean) {
+        try {
             if (selectRegion) {
                 val tempFile = File(cacheDir, "pending_region_shot.png")
                 tempFile.outputStream().use { out ->
@@ -339,50 +458,58 @@ class ScreenRecordService : Service() {
                 return
             }
 
-            val fileName = "SR_Shot_${System.currentTimeMillis()}.png"
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SRMaster")
-                }
-            }
-            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    cropped.compress(Bitmap.CompressFormat.PNG, 100, out)
-                }
-                val copied = try {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newUri(contentResolver, "SR Master Screenshot", uri)
-                    clipboard.setPrimaryClip(clip)
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-                RecordingState.lastSavedName = fileName
-                RecordingState.statusMessage = if (copied) "Copied & saved $fileName" else "Saved $fileName"
-                mainHandler.post {
-                    val msg = if (copied) "Screenshot copied to clipboard" else "Screenshot saved"
-                    Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
-                }
-            }
+            saveAndCopyFullBitmap(cropped)
             cropped.recycle()
         } catch (ex: Exception) {
             RecordingState.statusMessage = "Save screenshot failed"
         } finally {
             broadcastState()
-            cleanupScreenshotAndStop()
+            cleanupScreenshotAndStop(restoreBubble)
         }
     }
 
-    private fun cleanupScreenshotAndStop() {
+    private fun saveAndCopyFullBitmap(bitmap: Bitmap) {
+        val fileName = "SR_Shot_${System.currentTimeMillis()}.png"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SRMaster")
+            }
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri != null) {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val copied = try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newUri(contentResolver, "SR Master Screenshot", uri)
+                clipboard.setPrimaryClip(clip)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            RecordingState.lastSavedName = fileName
+            RecordingState.statusMessage = if (copied) "Copied & saved $fileName" else "Saved $fileName"
+            mainHandler.post {
+                val msg = if (copied) "Screenshot copied to clipboard" else "Screenshot saved"
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun cleanupScreenshotAndStop(restoreBubble: Boolean = false) {
         imageReader?.close()
         imageReader = null
         virtualDisplay?.release()
         virtualDisplay = null
-        mediaProjection?.stop()
+        val projectionToStop = mediaProjection
         mediaProjection = null
+        try { projectionToStop?.stop() } catch (_: Exception) {}
+        if (restoreBubble) {
+            FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
