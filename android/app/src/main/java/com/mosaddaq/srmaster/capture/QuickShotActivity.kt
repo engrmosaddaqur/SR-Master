@@ -26,21 +26,27 @@ class QuickShotActivity : ComponentActivity() {
 
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val selectRegion = intent?.getBooleanExtra(ScreenRecordService.EXTRA_SELECT_REGION, false) == true
             if (result.resultCode == RESULT_OK && result.data != null) {
                 try {
+                    if (selectRegion) {
+                        RecordingState.restoreBubbleAfterCrop = true
+                    }
                     val intent = Intent(this, ScreenRecordService::class.java).apply {
                         action = ScreenRecordService.ACTION_SCREENSHOT
                         putExtra(ScreenRecordService.EXTRA_RESULT_CODE, result.resultCode)
                         putExtra(ScreenRecordService.EXTRA_RESULT_DATA, result.data)
-                        putExtra(ScreenRecordService.EXTRA_SELECT_REGION, false)
+                        putExtra(ScreenRecordService.EXTRA_SELECT_REGION, selectRegion)
                         putExtra(ScreenRecordService.EXTRA_RESTORE_BUBBLE, true)
                     }
                     ContextCompat.startForegroundService(this, intent)
                     dispatchedToService = true
                 } catch (_: Exception) {
+                    RecordingState.restoreBubbleAfterCrop = false
                     scheduleRestoreOnce()
                 }
             } else {
+                RecordingState.restoreBubbleAfterCrop = false
                 scheduleRestoreOnce()
             }
             finishSilently()

@@ -32,6 +32,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import com.mosaddaq.srmaster.MainActivity
 import com.mosaddaq.srmaster.R
 import com.mosaddaq.srmaster.capture.QuickShotActivity
@@ -48,8 +49,7 @@ class FloatingOverlayService : Service() {
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var menuView: View? = null
     private var menuParams: WindowManager.LayoutParams? = null
-    private var menuStatusLabel: TextView? = null
-    private var menuTimerLabel: TextView? = null
+    private var shotMenuView: View? = null
     private var annotationView: AnnotationOverlayView? = null
     private var annotationParams: WindowManager.LayoutParams? = null
     private var toolsBarView: View? = null
@@ -80,6 +80,7 @@ class FloatingOverlayService : Service() {
     private val bubbleIdleAlpha = 0.20f // 80% reduced visibility when idle
 
     private val toolsAutoHideMs = 10_000L
+    private var toolsAutoHideEnabled = true
     private var toolsLastActivityMs = 0L
     private var toolsAutoHideTick: Runnable? = null
     private var autoHideProgressFill: View? = null
@@ -131,6 +132,18 @@ class FloatingOverlayService : Service() {
         canvas.baseStrokeWidth = st.thickness
     }
 
+    private fun refreshAutoHideBarStyle() {
+        val fill = autoHideProgressFill ?: return
+        fill.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(2).toFloat()
+            setColor(
+                if (toolsAutoHideEnabled) Color.parseColor("#0EA5E9")
+                else Color.parseColor("#F59E0B")
+            )
+        }
+    }
+
     private fun touchToolsActivity() {
         toolsLastActivityMs = System.currentTimeMillis()
         updateAutoHideBar(1f)
@@ -138,7 +151,7 @@ class FloatingOverlayService : Service() {
 
     private fun updateAutoHideBar(ratio: Float) {
         val fill = autoHideProgressFill ?: return
-        val fullW = if (autoHideTrackWidthPx > 0) autoHideTrackWidthPx else dp(66)
+        val fullW = if (autoHideTrackWidthPx > 0) autoHideTrackWidthPx else dp(52)
         val lp = fill.layoutParams
         val targetW = (fullW * ratio.coerceIn(0f, 1f)).toInt()
         if (lp.width != targetW) {
@@ -147,12 +160,27 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    private fun toggleToolsAutoHide() {
+        toolsAutoHideEnabled = !toolsAutoHideEnabled
+        refreshAutoHideBarStyle()
+        if (toolsAutoHideEnabled) {
+            startToolsAutoHideTimer()
+            Toast.makeText(applicationContext, "Auto-hide ON (10s)", Toast.LENGTH_SHORT).show()
+        } else {
+            stopToolsAutoHideTimer()
+            updateAutoHideBar(1f)
+            Toast.makeText(applicationContext, "Auto-hide OFF", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun startToolsAutoHideTimer() {
         stopToolsAutoHideTimer()
+        refreshAutoHideBarStyle()
         touchToolsActivity()
+        if (!toolsAutoHideEnabled) return
         val r = object : Runnable {
             override fun run() {
-                if (!toolsOpen) return
+                if (!toolsOpen || !toolsAutoHideEnabled) return
                 if (colorPopupView != null || thicknessPopupView != null) {
                     touchToolsActivity()
                 } else {
@@ -186,8 +214,6 @@ class FloatingOverlayService : Service() {
                     if (rec != lastMenuIsRecording || paused != lastMenuIsPaused) {
                         closeMenu()
                         openMenu()
-                    } else {
-                        updateMenuHeader()
                     }
                 }
             }
@@ -588,6 +614,10 @@ class FloatingOverlayService : Service() {
     }
 
     private fun onBubbleDoubleTap() {
+        startBubbleScreenshot(selectRegion = false)
+    }
+
+    private fun startBubbleScreenshot(selectRegion: Boolean) {
         if (quickScreenshotInProgress) return
         quickScreenshotInProgress = true
         cancelPendingRestore()
@@ -598,15 +628,21 @@ class FloatingOverlayService : Service() {
         // Immediately remove bubble so it is completely absent from the screenshot
         removeBubble()
 
+        if (selectRegion) {
+            RecordingState.restoreBubbleAfterCrop = true
+        }
+
         // Wait briefly for SurfaceFlinger to render a clean frame without the bubble
         mainHandler.postDelayed({
             try {
                 if (RecordingState.isRecording) {
                     startService(Intent(this, ScreenRecordService::class.java).apply {
                         action = ScreenRecordService.ACTION_QUICK_SCREENSHOT
+                        putExtra(ScreenRecordService.EXTRA_SELECT_REGION, selectRegion)
                     })
                 } else {
                     startActivity(Intent(this, QuickShotActivity::class.java).apply {
+                        putExtra(ScreenRecordService.EXTRA_SELECT_REGION, selectRegion)
                         addFlags(
                             Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
@@ -614,6 +650,7 @@ class FloatingOverlayService : Service() {
                     })
                 }
             } catch (_: Exception) {
+                RecordingState.restoreBubbleAfterCrop = false
                 scheduleBubbleRestore(1000L)
             }
         }, 140L)
@@ -642,126 +679,221 @@ class FloatingOverlayService : Service() {
         autoFadeRunnable = null
     }
 
-    // ---- Modern Digital Popup Menu ----
+    // ---- Semicircular Radial Icon Menu (Android Only) ----
+    private data class RadialItem(
+        val iconRes: Int,
+        val tint: Int,
+        val borderColor: Int,
+        val description: String,
+        val fillColor: Int = Color.parseColor("#7310131A"),
+        val onClick: () -> Unit
+    )
+
     private fun openMenu() {
         val bp = bubbleParams ?: return
         if (menuView != null) return
         closePopups()
+        closeShotMenu()
         cancelFade()
         bubbleView?.animate()?.cancel()
         bubbleView?.alpha = 1f
 
         val isRec = RecordingState.isRecording
-        val isPaused = RecordingState.isPaused
         lastMenuIsRecording = isRec
-        lastMenuIsPaused = isPaused
+        lastMenuIsPaused = RecordingState.isPaused
 
-        val accentRim = when {
-            isRec && isPaused -> "#55F59E0B"
-            isRec -> "#55FF2D55"
-            else -> "#550EA5E9"
-        }
+        val dm = resources.displayMetrics
+        val bubblePx = dp(bubbleSizeDp)
+        val bcx = bp.x + bubblePx / 2
+        val bcy = bp.y + bubblePx / 2
+        val openLeft = bcx >= dm.widthPixels / 2
 
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#5910131A"))
-                setStroke(dp(1), Color.parseColor(accentRim))
-            }
-            setPadding(dp(9), dp(8), dp(9), dp(8))
-        }
+        val radius = dp(64)
+        val btnSize = dp(40)
+        val pad = dp(6)
+        val winW = radius + btnSize + pad * 2
+        val winH = radius * 2 + btnSize + pad * 2
+        val anchorX = if (openLeft) winW - btnSize / 2 - pad else btnSize / 2 + pad
+        val anchorY = winH / 2
 
-        // Digital status + timer readout header
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(2), dp(6), dp(7))
-        }
-        menuStatusLabel = TextView(this).apply {
-            textSize = 10.5f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        menuTimerLabel = TextView(this).apply {
-            textSize = 11.5f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        }
-        header.addView(menuStatusLabel)
-        header.addView(menuTimerLabel)
-        panel.addView(header)
-        updateMenuHeader()
+        val targetX = (bcx - anchorX).coerceIn(0, (dm.widthPixels - winW).coerceAtLeast(0))
+        val targetY = (bcy - anchorY).coerceIn(dp(12), (dm.heightPixels - winH - dp(12)).coerceAtLeast(dp(12)))
 
-        panel.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor("#24FFFFFF"))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(1)
-            ).apply { bottomMargin = dp(6) }
-        })
-
-        if (isRec) {
-            panel.addView(menuActionRow(
-                iconRes = if (isPaused) R.drawable.ic_play else R.drawable.ic_pause,
-                tint = Color.parseColor("#F59E0B"),
-                label = if (isPaused) "Resume" else "Pause"
-            ) {
-                val act = if (isPaused) ScreenRecordService.ACTION_RESUME else ScreenRecordService.ACTION_PAUSE
-                startService(Intent(this, ScreenRecordService::class.java).apply { action = act })
-                closeMenu()
-            })
-
-            panel.addView(menuActionRow(
-                iconRes = R.drawable.ic_stop,
+        // Exact requested order: Record -> Screenshot -> Open App -> Draw Tools -> Hide Bubble
+        val items = listOf(
+            RadialItem(
+                iconRes = if (isRec) R.drawable.ic_stop else R.drawable.ic_nav_record,
                 tint = Color.parseColor("#FF2D55"),
-                label = "Stop & Save"
+                borderColor = Color.parseColor("#99FF2D55"),
+                description = if (isRec) "Stop" else "Record"
             ) {
-                startService(Intent(this, ScreenRecordService::class.java).apply { action = ScreenRecordService.ACTION_STOP })
+                if (RecordingState.isRecording) {
+                    startService(Intent(this, ScreenRecordService::class.java).apply {
+                        action = ScreenRecordService.ACTION_STOP
+                    })
+                    closeMenu()
+                    closeTools()
+                } else {
+                    closeMenu()
+                    startActivity(Intent(this, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_AUTO_START_RECORD, true)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    })
+                }
+            },
+            RadialItem(
+                iconRes = R.drawable.ic_camera,
+                tint = Color.parseColor("#38BDF8"),
+                borderColor = Color.parseColor("#9938BDF8"),
+                description = "Screenshot"
+            ) {
+                if (shotMenuView != null) {
+                    closeShotMenu()
+                } else {
+                    showScreenshotChoiceMenu(openLeft, targetX, targetY, winW, anchorY)
+                }
+            },
+            RadialItem(
+                iconRes = R.drawable.ic_nav_home,
+                tint = Color.parseColor("#F5F5F7"),
+                borderColor = Color.parseColor("#66FFFFFF"),
+                description = "Open App"
+            ) {
                 closeMenu()
-                closeTools()
-            })
-        } else {
-            panel.addView(menuActionRow(
-                iconRes = R.drawable.ic_videocam,
-                tint = Color.parseColor("#0EA5E9"),
-                label = "Open App"
-            ) {
                 startActivity(Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
+            },
+            RadialItem(
+                iconRes = R.drawable.ic_draw,
+                tint = if (toolsOpen) Color.parseColor("#0EA5E9") else Color.parseColor("#00C9A7"),
+                borderColor = if (toolsOpen) Color.parseColor("#CC0EA5E9") else Color.parseColor("#8800C9A7"),
+                description = "Draw Tools",
+                fillColor = if (toolsOpen) Color.parseColor("#881D2E3B") else Color.parseColor("#7310131A")
+            ) {
                 closeMenu()
-            })
+                if (toolsOpen) closeTools() else openTools()
+            },
+            RadialItem(
+                iconRes = R.drawable.ic_close,
+                tint = Color.parseColor("#D4D4D8"),
+                borderColor = Color.parseColor("#55FFFFFF"),
+                description = "Hide Bubble"
+            ) {
+                closeMenu()
+                removeBubble()
+            }
+        )
+
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { closeMenu() }
         }
 
-        panel.addView(menuActionRow(
-            iconRes = R.drawable.ic_draw,
-            tint = Color.parseColor("#00C9A7"),
-            label = if (toolsOpen) "Hide Tools" else "Draw Tools"
-        ) {
-            closeMenu()
-            if (toolsOpen) closeTools() else openTools()
-        })
+        items.forEachIndexed { idx, item ->
+            val deg = if (openLeft) -90.0 - (idx * 45.0) else -90.0 + (idx * 45.0)
+            val rad = Math.toRadians(deg)
+            val cx = anchorX + radius * cos(rad)
+            val cy = anchorY + radius * sin(rad)
 
-        panel.addView(menuActionRow(
-            iconRes = R.drawable.ic_close,
-            tint = Color.parseColor("#A1A1AA"),
-            label = "Hide Bubble"
-        ) {
-            closeMenu()
-            removeBubble()
-        })
-
-        val dm = resources.displayMetrics
-        val menuW = dp(164)
-        val bubblePx = dp(bubbleSizeDp)
-        val bubbleOnRight = bp.x + bubblePx / 2 >= dm.widthPixels / 2
-        val targetX = if (bubbleOnRight) (bp.x - menuW - dp(8)).coerceAtLeast(dp(8)) else (bp.x + bubblePx + dp(8)).coerceAtMost(dm.widthPixels - menuW - dp(8))
-        val targetY = bp.y.coerceIn(dp(28), dm.heightPixels - dp(235))
+            val btn = FrameLayout(this).apply {
+                contentDescription = item.description
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(item.fillColor)
+                    setStroke(dp(1), item.borderColor)
+                }
+                layoutParams = FrameLayout.LayoutParams(btnSize, btnSize).apply {
+                    leftMargin = (cx - btnSize / 2f).toInt()
+                    topMargin = (cy - btnSize / 2f).toInt()
+                }
+                alpha = 0f
+                scaleX = 0.45f
+                scaleY = 0.45f
+                setOnClickListener { item.onClick() }
+                addView(ImageView(this@FloatingOverlayService).apply {
+                    setImageResource(item.iconRes)
+                    imageTintList = ColorStateList.valueOf(item.tint)
+                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                })
+            }
+            container.addView(btn)
+            btn.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay((idx * 22L))
+                .setDuration(150L)
+                .start()
+        }
 
         val params = WindowManager.LayoutParams(
-            menuW,
+            winW,
+            winH,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = targetX
+            y = targetY
+        }
+
+        menuView = container
+        menuParams = params
+        menuOpen = true
+        safeAdd(container, params)
+        // Keep the floating bubble cleanly above the transparent radial container
+        reattachBubbleOnTop()
+    }
+
+    private fun showScreenshotChoiceMenu(
+        openLeft: Boolean,
+        radialX: Int,
+        radialY: Int,
+        radialW: Int,
+        anchorY: Int
+    ) {
+        closeShotMenu()
+        val dm = resources.displayMetrics
+        val cardW = dp(156)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#8810131A"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+        }
+
+        card.addView(menuActionRow(
+            iconRes = R.drawable.ic_camera,
+            tint = Color.parseColor("#38BDF8"),
+            label = "Full Screenshot"
+        ) {
+            startBubbleScreenshot(selectRegion = false)
+        })
+
+        card.addView(menuActionRow(
+            iconRes = R.drawable.ic_draw,
+            tint = Color.parseColor("#00C9A7"),
+            label = "Select Manual"
+        ) {
+            startBubbleScreenshot(selectRegion = true)
+        })
+
+        val targetX = if (openLeft) {
+            (radialX - cardW - dp(6)).coerceAtLeast(dp(8))
+        } else {
+            (radialX + radialW + dp(6)).coerceAtMost((dm.widthPixels - cardW - dp(8)).coerceAtLeast(dp(8)))
+        }
+        val targetY = (radialY + anchorY - dp(72)).coerceIn(dp(16), (dm.heightPixels - dp(120)).coerceAtLeast(dp(16)))
+
+        val params = WindowManager.LayoutParams(
+            cardW,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -772,38 +904,20 @@ class FloatingOverlayService : Service() {
             y = targetY
         }
 
-        menuView = panel
-        menuParams = params
-        menuOpen = true
-        safeAdd(panel, params)
+        shotMenuView = card
+        safeAdd(card, params)
     }
 
-    private fun updateMenuHeader() {
-        val rec = RecordingState.isRecording
-        val paused = RecordingState.isPaused
-        menuStatusLabel?.apply {
-            text = when {
-                rec && paused -> "❚❚ PAUSED"
-                rec -> "● REC"
-                else -> "● READY"
-            }
-            setTextColor(
-                when {
-                    rec && paused -> Color.parseColor("#F59E0B")
-                    rec -> Color.parseColor("#FF2D55")
-                    else -> Color.parseColor("#0EA5E9")
-                }
-            )
-        }
-        menuTimerLabel?.text = formatMiniTime(RecordingState.elapsedSeconds)
+    private fun closeShotMenu() {
+        shotMenuView?.let { safeRemove(it) }
+        shotMenuView = null
     }
 
     private fun closeMenu() {
+        closeShotMenu()
         menuView?.let { safeRemove(it) }
         menuView = null
         menuParams = null
-        menuStatusLabel = null
-        menuTimerLabel = null
         menuOpen = false
         scheduleFade()
     }
@@ -815,22 +929,22 @@ class FloatingOverlayService : Service() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(9).toFloat()
-                setColor(Color.parseColor("#24FFFFFF"))
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor("#28FFFFFF"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(4) }
+            ).apply { bottomMargin = dp(3) }
             setOnClickListener { onClick() }
             addView(ImageView(this@FloatingOverlayService).apply {
                 setImageResource(iconRes)
                 imageTintList = ColorStateList.valueOf(tint)
-                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) }
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
             })
             addView(TextView(this@FloatingOverlayService).apply {
                 text = label
-                textSize = 12f
+                textSize = 11.5f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#F5F5F7"))
                 maxLines = 1
@@ -1183,18 +1297,13 @@ class FloatingOverlayService : Service() {
 
         col.addView(makeDivider(46))
 
-        // Eraser & Undo side-by-side
-        val utilRow = makePairRow()
-        val eraserBtn = toolbarTextBtn("⌫", widthDp = 27, heightDp = 29) { pickTool(OverlayTool.ERASER) }
-        toolButtons[OverlayTool.ERASER] = eraserBtn
-        val undoBtn = toolbarTextBtn("↶", widthDp = 27, heightDp = 29) {
+        // Centered Undo directly above Delete (Eraser removed)
+        val undoBtn = toolbarTextBtn("↶", widthDp = 56, heightDp = 28) {
             closePopups()
             canvas.undo()
             touchToolsActivity()
         }
-        utilRow.addView(eraserBtn)
-        utilRow.addView(undoBtn)
-        col.addView(utilRow)
+        col.addView(undoBtn)
 
         val clearBtn = toolbarIconBtn(R.drawable.ic_delete, Color.parseColor("#E4E4E7"), widthDp = 56, heightDp = 24) {
             closePopups()
@@ -1203,27 +1312,29 @@ class FloatingOverlayService : Service() {
         }
         col.addView(clearBtn)
 
-        // Subtle 10s auto-hide countdown bar
+        // Tappable 10s auto-hide timeline bar (tap to toggle Auto-Hide OFF/ON)
         autoHideTrackWidthPx = dp(52)
+        val trackHitArea = FrameLayout(this).apply {
+            contentDescription = "Toggle Auto-hide"
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(18)).apply { topMargin = dp(2) }
+            setOnClickListener { toggleToolsAutoHide() }
+        }
         val track = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(autoHideTrackWidthPx, dp(3)).apply { topMargin = dp(4) }
+            layoutParams = FrameLayout.LayoutParams(autoHideTrackWidthPx, dp(4), Gravity.CENTER)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#30FFFFFF"))
+                setColor(Color.parseColor("#38FFFFFF"))
             }
         }
         val fill = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(autoHideTrackWidthPx, dp(3))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#0EA5E9"))
-            }
+            layoutParams = FrameLayout.LayoutParams(autoHideTrackWidthPx, dp(4))
         }
         autoHideProgressFill = fill
+        refreshAutoHideBarStyle()
         track.addView(fill)
-        col.addView(track)
+        trackHitArea.addView(track)
+        col.addView(trackHitArea)
 
         fun updateActionStates(hasMarkings: Boolean) {
             undoBtn.isEnabled = hasMarkings

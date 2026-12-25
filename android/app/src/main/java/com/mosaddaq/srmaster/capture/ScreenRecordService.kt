@@ -42,6 +42,7 @@ object RecordingState {
     @Volatile var statusMessage: String = "Ready"
     @Volatile var lastSavedName: String? = null
     @Volatile var pendingCropPath: String? = null
+    @Volatile var restoreBubbleAfterCrop: Boolean = false
 }
 
 class ScreenRecordService : Service() {
@@ -102,7 +103,9 @@ class ScreenRecordService : Service() {
         when (intent?.action) {
             ACTION_START -> startCapture(intent)
             ACTION_SCREENSHOT -> captureScreenshot(intent)
-            ACTION_QUICK_SCREENSHOT -> captureQuickScreenshotWhileRecording()
+            ACTION_QUICK_SCREENSHOT -> captureQuickScreenshotWhileRecording(
+                selectRegion = intent.getBooleanExtra(EXTRA_SELECT_REGION, false)
+            )
             ACTION_PAUSE -> pauseCapture()
             ACTION_RESUME -> resumeCapture()
             ACTION_STOP -> stopCaptureAndSelf()
@@ -241,9 +244,10 @@ class ScreenRecordService : Service() {
         }
     }
 
-    private fun captureQuickScreenshotWhileRecording() {
+    private fun captureQuickScreenshotWhileRecording(selectRegion: Boolean = false) {
         val projection = mediaProjection
         if (!isRecording || projection == null) {
+            RecordingState.restoreBubbleAfterCrop = false
             FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
             return
         }
@@ -256,13 +260,15 @@ class ScreenRecordService : Service() {
         var tempReader: ImageReader? = null
         var tempDisplay: VirtualDisplay? = null
 
-        fun finishTempCapture() {
+        fun finishTempCapture(restoreNow: Boolean) {
             try { tempDisplay?.release() } catch (_: Exception) {}
             try { tempReader?.close() } catch (_: Exception) {}
             tempDisplay = null
             tempReader = null
             broadcastState()
-            FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+            if (restoreNow) {
+                FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+            }
         }
 
         try {
@@ -286,25 +292,33 @@ class ScreenRecordService : Service() {
                 initialDelayMs = 180L,
                 retryDelayMs = 90L,
                 onFrame = { bmp ->
+                    var openedCrop = false
                     try {
-                        saveAndCopyFullBitmap(bmp)
+                        if (selectRegion) {
+                            openedCrop = openManualRegionCrop(bmp)
+                        } else {
+                            saveAndCopyFullBitmap(bmp)
+                        }
                     } catch (_: Exception) {
                         RecordingState.statusMessage = "Save screenshot failed"
+                        RecordingState.restoreBubbleAfterCrop = false
                     } finally {
                         if (!bmp.isRecycled) bmp.recycle()
-                        finishTempCapture()
+                        finishTempCapture(restoreNow = !openedCrop)
                     }
                 },
                 onTimeout = {
                     RecordingState.statusMessage = "Screenshot timed out"
+                    RecordingState.restoreBubbleAfterCrop = false
                     mainHandler.post {
                         Toast.makeText(applicationContext, "Screenshot failed — try again", Toast.LENGTH_SHORT).show()
                     }
-                    finishTempCapture()
+                    finishTempCapture(restoreNow = true)
                 }
             )
         } catch (_: Exception) {
             RecordingState.statusMessage = "Screenshot unavailable during recording"
+            RecordingState.restoreBubbleAfterCrop = false
             mainHandler.post {
                 Toast.makeText(
                     applicationContext,
@@ -312,7 +326,7 @@ class ScreenRecordService : Service() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            finishTempCapture()
+            finishTempCapture(restoreNow = true)
         }
     }
 
@@ -440,31 +454,45 @@ class ScreenRecordService : Service() {
         mainHandler.postDelayed({ tryRead(attemptsLeft) }, initialDelayMs)
     }
 
+    private fun openManualRegionCrop(bitmap: Bitmap): Boolean {
+        return try {
+            val tempFile = File(cacheDir, "pending_region_shot.png")
+            tempFile.outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            RecordingState.pendingCropPath = tempFile.absolutePath
+            RecordingState.statusMessage = "Select region..."
+            sendBroadcast(Intent(ACTION_SCREENSHOT_READY).setPackage(packageName))
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(openIntent)
+            true
+        } catch (_: Exception) {
+            RecordingState.restoreBubbleAfterCrop = false
+            false
+        }
+    }
+
     private fun handleCapturedScreenshotBitmap(cropped: Bitmap, selectRegion: Boolean, restoreBubble: Boolean) {
+        var openedCrop = false
         try {
             if (selectRegion) {
-                val tempFile = File(cacheDir, "pending_region_shot.png")
-                tempFile.outputStream().use { out ->
-                    cropped.compress(Bitmap.CompressFormat.PNG, 100, out)
+                openedCrop = openManualRegionCrop(cropped)
+                if (openedCrop) {
+                    cropped.recycle()
+                    return
                 }
-                cropped.recycle()
-                RecordingState.pendingCropPath = tempFile.absolutePath
-                RecordingState.statusMessage = "Select region..."
-                sendBroadcast(Intent(ACTION_SCREENSHOT_READY).setPackage(packageName))
-                val openIntent = Intent(this, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                startActivity(openIntent)
-                return
+            } else {
+                saveAndCopyFullBitmap(cropped)
             }
-
-            saveAndCopyFullBitmap(cropped)
             cropped.recycle()
         } catch (ex: Exception) {
             RecordingState.statusMessage = "Save screenshot failed"
+            RecordingState.restoreBubbleAfterCrop = false
         } finally {
             broadcastState()
-            cleanupScreenshotAndStop(restoreBubble)
+            cleanupScreenshotAndStop(restoreBubble = restoreBubble && !openedCrop)
         }
     }
 

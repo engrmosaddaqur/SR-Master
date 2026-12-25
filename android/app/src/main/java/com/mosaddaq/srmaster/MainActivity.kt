@@ -70,6 +70,10 @@ private data class MediaEntry(
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_AUTO_START_RECORD = "auto_start_record"
+    }
+
     private val bgColor = Color.parseColor("#1E1E1F")
     private val barColor = Color.parseColor("#19191B")
     private val cardColor = Color.parseColor("#2A2A2C")
@@ -198,6 +202,22 @@ class MainActivity : AppCompatActivity() {
         rootFrame = frame
         setContentView(frame)
         buildSimpleUi()
+        handleAutoStartIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoStartIntent(intent)
+    }
+
+    private fun handleAutoStartIntent(launchIntent: Intent?) {
+        if (launchIntent?.getBooleanExtra(EXTRA_AUTO_START_RECORD, false) == true) {
+            launchIntent.removeExtra(EXTRA_AUTO_START_RECORD)
+            if (!RecordingState.isRecording && countdownRemaining <= 0) {
+                startRecordFlow()
+            }
+        }
     }
 
     override fun onResume() {
@@ -802,6 +822,10 @@ class MainActivity : AppCompatActivity() {
             tempFile.delete()
             if (!fullBmp.isRecycled) fullBmp.recycle()
             dialog.dismiss()
+            if (RecordingState.restoreBubbleAfterCrop) {
+                RecordingState.restoreBubbleAfterCrop = false
+                FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+            }
         }
 
         fun saveAndCopy(bitmapToSave: Bitmap) {
@@ -867,6 +891,10 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnCancelListener {
             tempFile.delete()
             if (!fullBmp.isRecycled) fullBmp.recycle()
+            if (RecordingState.restoreBubbleAfterCrop) {
+                RecordingState.restoreBubbleAfterCrop = false
+                FloatingOverlayService.restoreBubbleAfterDelay(this, 1000L)
+            }
         }
         dialog.show()
     }
