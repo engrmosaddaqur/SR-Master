@@ -25,7 +25,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -59,7 +62,12 @@ class FloatingOverlayService : Service() {
 
     private data class ToolStyle(var colorHex: String, var thickness: Float)
 
+    private data class RadialBtnRef(val view: View, val offsetX: Float, val offsetY: Float)
+    private val radialButtons = mutableListOf<RadialBtnRef>()
     private var menuOpen = false
+    private var menuClosing = false
+    private var menuOpenLeft = true
+    private var menuCloseRunnable: Runnable? = null
     private var toolsOpen = false
     private var toolsAutoHidden = false
     private var savedToolsX: Int? = null
@@ -208,11 +216,11 @@ class FloatingOverlayService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ScreenRecordService.ACTION_STATE_CHANGED) {
                 refreshBubbleAppearance()
-                if (menuOpen) {
+                if (menuOpen && !menuClosing) {
                     val rec = RecordingState.isRecording
                     val paused = RecordingState.isPaused
                     if (rec != lastMenuIsRecording || paused != lastMenuIsPaused) {
-                        closeMenu()
+                        closeMenu(immediate = true)
                         openMenu()
                     }
                 }
@@ -285,7 +293,7 @@ class FloatingOverlayService : Service() {
                 cancelPendingRestore()
                 cancelPendingSingleTap()
                 quickScreenshotInProgress = false
-                closeMenu()
+                closeMenu(immediate = true)
                 removeBubble()
             }
             ACTION_RESTORE_BUBBLE_DELAYED -> {
@@ -556,9 +564,9 @@ class FloatingOverlayService : Service() {
                                 singleTapRunnable = null
                                 lastBubbleTapMs = 0L
                                 if (toolsAutoHidden && !RecordingState.isRecording && !toolsOpen) {
-                                    closeMenu()
+                                    closeMenu(immediate = true)
                                     openTools()
-                                } else if (menuOpen) {
+                                } else if (menuOpen && !menuClosing) {
                                     closeMenu()
                                 } else {
                                     openMenu()
@@ -623,7 +631,7 @@ class FloatingOverlayService : Service() {
         cancelPendingRestore()
         savedBubbleX = bubbleParams?.x ?: savedBubbleX
         savedBubbleY = bubbleParams?.y ?: savedBubbleY
-        closeMenu()
+        closeMenu(immediate = true)
         closePopups()
         // Immediately remove bubble so it is completely absent from the screenshot
         removeBubble()
@@ -691,12 +699,28 @@ class FloatingOverlayService : Service() {
 
     private fun openMenu() {
         val bp = bubbleParams ?: return
-        if (menuView != null) return
+        if (menuOpen && !menuClosing) return
+        if (menuClosing) {
+            closeMenu(immediate = true)
+        }
         closePopups()
-        closeShotMenu()
+        closeShotMenu(immediate = true)
         cancelFade()
+        menuCloseRunnable?.let { mainHandler.removeCallbacks(it) }
+        menuCloseRunnable = null
+        radialButtons.clear()
+
         bubbleView?.animate()?.cancel()
-        bubbleView?.alpha = 1f
+        bubbleView?.apply {
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+            animate().scaleX(1.16f).scaleY(1.16f).setDuration(90L)
+                .withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(140L)
+                        .setInterpolator(OvershootInterpolator(2f)).start()
+                }.start()
+        }
 
         val isRec = RecordingState.isRecording
         lastMenuIsRecording = isRec
@@ -707,6 +731,7 @@ class FloatingOverlayService : Service() {
         val bcx = bp.x + bubblePx / 2
         val bcy = bp.y + bubblePx / 2
         val openLeft = bcx >= dm.widthPixels / 2
+        menuOpenLeft = openLeft
 
         val radius = dp(64)
         val btnSize = dp(40)
@@ -734,7 +759,7 @@ class FloatingOverlayService : Service() {
                     closeMenu()
                     closeTools()
                 } else {
-                    closeMenu()
+                    closeMenu(immediate = true)
                     startActivity(Intent(this, MainActivity::class.java).apply {
                         putExtra(MainActivity.EXTRA_AUTO_START_RECORD, true)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -759,7 +784,7 @@ class FloatingOverlayService : Service() {
                 borderColor = Color.parseColor("#66FFFFFF"),
                 description = "Open App"
             ) {
-                closeMenu()
+                closeMenu(immediate = true)
                 startActivity(Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
@@ -780,7 +805,7 @@ class FloatingOverlayService : Service() {
                 borderColor = Color.parseColor("#55FFFFFF"),
                 description = "Hide Bubble"
             ) {
-                closeMenu()
+                closeMenu(immediate = true)
                 removeBubble()
             }
         )
@@ -790,11 +815,14 @@ class FloatingOverlayService : Service() {
             setOnClickListener { closeMenu() }
         }
 
+        val overshoot = OvershootInterpolator(1.35f)
         items.forEachIndexed { idx, item ->
             val deg = if (openLeft) -90.0 - (idx * 45.0) else -90.0 + (idx * 45.0)
             val rad = Math.toRadians(deg)
             val cx = anchorX + radius * cos(rad)
             val cy = anchorY + radius * sin(rad)
+            val offX = (anchorX - cx).toFloat()
+            val offY = (anchorY - cy).toFloat()
 
             val btn = FrameLayout(this).apply {
                 contentDescription = item.description
@@ -807,9 +835,12 @@ class FloatingOverlayService : Service() {
                     leftMargin = (cx - btnSize / 2f).toInt()
                     topMargin = (cy - btnSize / 2f).toInt()
                 }
+                translationX = offX
+                translationY = offY
+                rotation = if (openLeft) 25f else -25f
                 alpha = 0f
-                scaleX = 0.45f
-                scaleY = 0.45f
+                scaleX = 0.25f
+                scaleY = 0.25f
                 setOnClickListener { item.onClick() }
                 addView(ImageView(this@FloatingOverlayService).apply {
                     setImageResource(item.iconRes)
@@ -817,13 +848,18 @@ class FloatingOverlayService : Service() {
                     layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
                 })
             }
+            radialButtons.add(RadialBtnRef(btn, offX, offY))
             container.addView(btn)
             btn.animate()
+                .translationX(0f)
+                .translationY(0f)
+                .rotation(0f)
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setStartDelay((idx * 22L))
-                .setDuration(150L)
+                .setStartDelay(idx * 28L)
+                .setDuration(260L)
+                .setInterpolator(overshoot)
                 .start()
         }
 
@@ -842,6 +878,7 @@ class FloatingOverlayService : Service() {
         menuView = container
         menuParams = params
         menuOpen = true
+        menuClosing = false
         safeAdd(container, params)
         // Keep the floating bubble cleanly above the transparent radial container
         reattachBubbleOnTop()
@@ -854,7 +891,7 @@ class FloatingOverlayService : Service() {
         radialW: Int,
         anchorY: Int
     ) {
-        closeShotMenu()
+        closeShotMenu(immediate = true)
         val dm = resources.displayMetrics
         val cardW = dp(156)
 
@@ -867,6 +904,10 @@ class FloatingOverlayService : Service() {
                 setStroke(dp(1), Color.parseColor("#6638BDF8"))
             }
             setPadding(dp(7), dp(7), dp(7), dp(7))
+            alpha = 0f
+            scaleX = 0.85f
+            scaleY = 0.85f
+            translationX = if (openLeft) dp(12).toFloat() else -dp(12).toFloat()
         }
 
         card.addView(menuActionRow(
@@ -906,20 +947,106 @@ class FloatingOverlayService : Service() {
 
         shotMenuView = card
         safeAdd(card, params)
+        card.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationX(0f)
+            .setDuration(190L)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
     }
 
-    private fun closeShotMenu() {
-        shotMenuView?.let { safeRemove(it) }
+    private fun closeShotMenu(immediate: Boolean = false) {
+        val v = shotMenuView ?: return
         shotMenuView = null
+        v.animate().cancel()
+        if (immediate) {
+            safeRemove(v)
+        } else {
+            v.animate()
+                .alpha(0f)
+                .scaleX(0.85f)
+                .scaleY(0.85f)
+                .setDuration(140L)
+                .setInterpolator(AccelerateInterpolator(1.2f))
+                .withEndAction { safeRemove(v) }
+                .start()
+        }
     }
 
-    private fun closeMenu() {
-        closeShotMenu()
-        menuView?.let { safeRemove(it) }
-        menuView = null
-        menuParams = null
-        menuOpen = false
-        scheduleFade()
+    private fun closeMenu(immediate: Boolean = false) {
+        menuCloseRunnable?.let { mainHandler.removeCallbacks(it) }
+        menuCloseRunnable = null
+        closeShotMenu(immediate = immediate)
+
+        val v = menuView
+        if (v == null) {
+            radialButtons.clear()
+            menuParams = null
+            menuOpen = false
+            menuClosing = false
+            return
+        }
+
+        if (immediate || radialButtons.isEmpty()) {
+            radialButtons.forEach { it.view.animate().cancel() }
+            radialButtons.clear()
+            safeRemove(v)
+            menuView = null
+            menuParams = null
+            menuOpen = false
+            menuClosing = false
+            scheduleFade()
+            return
+        }
+
+        if (menuClosing) return
+        menuClosing = true
+
+        // Gentle tactile pulse on bubble as icons retract back into it
+        bubbleView?.animate()?.cancel()
+        bubbleView?.apply {
+            animate().scaleX(0.88f).scaleY(0.88f).setDuration(90L)
+                .withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(150L)
+                        .setInterpolator(OvershootInterpolator(1.8f)).start()
+                }.start()
+        }
+
+        val accelerate = AccelerateInterpolator(1.4f)
+        val lastIdx = radialButtons.lastIndex
+        radialButtons.forEachIndexed { idx, ref ->
+            val reverseDelay = (lastIdx - idx) * 20L
+            ref.view.animate().cancel()
+            ref.view.animate()
+                .translationX(ref.offsetX)
+                .translationY(ref.offsetY)
+                .rotation(if (menuOpenLeft) 25f else -25f)
+                .scaleX(0.25f)
+                .scaleY(0.25f)
+                .alpha(0f)
+                .setStartDelay(reverseDelay)
+                .setDuration(190L)
+                .setInterpolator(accelerate)
+                .start()
+        }
+
+        val totalMs = (lastIdx * 20L) + 215L
+        val finish = Runnable {
+            menuCloseRunnable = null
+            radialButtons.clear()
+            safeRemove(v)
+            if (menuView === v) {
+                menuView = null
+                menuParams = null
+            }
+            menuOpen = false
+            menuClosing = false
+            scheduleFade()
+        }
+        menuCloseRunnable = finish
+        mainHandler.postDelayed(finish, totalMs)
     }
 
     private fun menuActionRow(iconRes: Int, tint: Int, label: String, onClick: () -> Unit): LinearLayout =
@@ -1682,6 +1809,7 @@ class FloatingOverlayService : Service() {
 
     private fun removeBubble() {
         cancelFade()
+        bubbleView?.animate()?.cancel()
         bubbleView?.stopPulse()
         bubbleView?.let { safeRemove(it) }
         bubbleView = null
@@ -1689,7 +1817,7 @@ class FloatingOverlayService : Service() {
     }
 
     private fun removeAllViews() {
-        closeMenu()
+        closeMenu(immediate = true)
         closeTools()
         removeBubble()
     }

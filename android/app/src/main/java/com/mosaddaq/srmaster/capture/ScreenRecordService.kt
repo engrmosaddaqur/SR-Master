@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -50,6 +51,7 @@ class ScreenRecordService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaRecorder: MediaRecorder? = null
+    private var manualRecorder: ManualRegionRecorder? = null
     private var outputPfd: ParcelFileDescriptor? = null
     private var imageReader: ImageReader? = null
     private var isRecording = false
@@ -90,6 +92,10 @@ class ScreenRecordService : Service() {
         const val EXTRA_BITRATE = "bitrate"
         const val EXTRA_MIC = "mic_enabled"
         const val EXTRA_REGION_MODE = "region_mode"
+        const val EXTRA_MANUAL_LEFT = "manual_left"
+        const val EXTRA_MANUAL_TOP = "manual_top"
+        const val EXTRA_MANUAL_RIGHT = "manual_right"
+        const val EXTRA_MANUAL_BOTTOM = "manual_bottom"
         const val EXTRA_SELECT_REGION = "select_region"
         const val EXTRA_RESTORE_BUBBLE = "restore_bubble"
     }
@@ -184,59 +190,103 @@ class ScreenRecordService : Service() {
                 bitrate >= 2_200_000 -> 96_000
                 else -> 64_000
             }
-            val recorder = createConfiguredRecorder(
-                useHevc = useHevc,
-                recordMic = recordMic,
-                width = width,
-                height = height,
-                fps = fps,
-                baseBitrate = bitrate,
-                audioBitrate = audioBitrate
-            )
-            mediaRecorder = try {
-                recorder.also { it.prepare() }
-            } catch (_: Exception) {
-                recorder.reset()
-                recorder.release()
-                if (useHevc) {
-                    // Fallback gracefully to universally supported H.264 if HEVC prepare fails
-                    createConfiguredRecorder(
-                        useHevc = false,
-                        recordMic = recordMic,
-                        width = width,
-                        height = height,
-                        fps = fps,
-                        baseBitrate = bitrate,
-                        audioBitrate = audioBitrate
-                    ).also { it.prepare() }
-                } else {
-                    throw IllegalStateException("MediaRecorder prepare failed")
+
+            var startedManual = false
+            if (regionMode == "manual") {
+                val dm = resources.displayMetrics
+                val srcW = ensureEven(dm.widthPixels.coerceAtLeast(16))
+                val srcH = ensureEven(dm.heightPixels.coerceAtLeast(16))
+                val ml = intent.getFloatExtra(EXTRA_MANUAL_LEFT, 0f).coerceIn(0f, 0.9f)
+                val mt = intent.getFloatExtra(EXTRA_MANUAL_TOP, 0f).coerceIn(0f, 0.9f)
+                val mr = intent.getFloatExtra(EXTRA_MANUAL_RIGHT, 1f).coerceIn((ml + 0.08f).coerceAtMost(1f), 1f)
+                val mb = intent.getFloatExtra(EXTRA_MANUAL_BOTTOM, 1f).coerceIn((mt + 0.08f).coerceAtMost(1f), 1f)
+                val cropLeft = (ml * srcW).toInt().coerceIn(0, srcW - 16)
+                val cropTop = (mt * srcH).toInt().coerceIn(0, srcH - 16)
+                val cropRight = (mr * srcW).toInt().coerceIn(cropLeft + 16, srcW)
+                val cropBottom = (mb * srcH).toInt().coerceIn(cropTop + 16, srcH)
+                val cropRect = Rect(cropLeft, cropTop, cropRight, cropBottom)
+                val outW = ensureEven(cropRect.width().coerceAtLeast(64))
+                val outH = ensureEven(cropRect.height().coerceAtLeast(64))
+                val cropAreaRatio = (outW.toFloat() * outH.toFloat()) / (srcW.toFloat() * srcH.toFloat()).coerceAtLeast(1f)
+                val cropBitrate = (bitrate * cropAreaRatio.coerceIn(0.25f, 1.0f)).toInt().coerceAtLeast(800_000)
+
+                val rec = ManualRegionRecorder(
+                    context = this,
+                    projection = mediaProjection!!,
+                    fd = outputPfd!!.fileDescriptor,
+                    srcWidth = srcW,
+                    srcHeight = srcH,
+                    densityDpi = dm.densityDpi,
+                    cropRect = cropRect,
+                    outWidth = outW,
+                    outHeight = outH,
+                    fps = fps,
+                    videoBitrate = cropBitrate,
+                    audioBitrate = audioBitrate,
+                    recordMic = recordMic
+                )
+                if (rec.start()) {
+                    manualRecorder = rec
+                    startedManual = true
                 }
             }
 
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
-                "SRMasterDisplay",
-                width,
-                height,
-                resources.displayMetrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                mediaRecorder!!.surface,
-                null,
-                mainHandler
-            )
+            if (!startedManual) {
+                val recorder = createConfiguredRecorder(
+                    useHevc = useHevc,
+                    recordMic = recordMic,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    baseBitrate = bitrate,
+                    audioBitrate = audioBitrate
+                )
+                mediaRecorder = try {
+                    recorder.also { it.prepare() }
+                } catch (_: Exception) {
+                    recorder.reset()
+                    recorder.release()
+                    if (useHevc) {
+                        // Fallback gracefully to universally supported H.264 if HEVC prepare fails
+                        createConfiguredRecorder(
+                            useHevc = false,
+                            recordMic = recordMic,
+                            width = width,
+                            height = height,
+                            fps = fps,
+                            baseBitrate = bitrate,
+                            audioBitrate = audioBitrate
+                        ).also { it.prepare() }
+                    } else {
+                        throw IllegalStateException("MediaRecorder prepare failed")
+                    }
+                }
 
-            mediaRecorder?.start()
+                virtualDisplay = mediaProjection?.createVirtualDisplay(
+                    "SRMasterDisplay",
+                    width,
+                    height,
+                    resources.displayMetrics.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    mediaRecorder!!.surface,
+                    null,
+                    mainHandler
+                )
+
+                mediaRecorder?.start()
+            }
+
             isRecording = true
             isPaused = false
             elapsedSeconds = 0L
             RecordingState.isRecording = true
             RecordingState.isPaused = false
             RecordingState.elapsedSeconds = 0L
-            RecordingState.statusMessage = "Recording"
+            RecordingState.statusMessage = if (startedManual) "Recording region" else "Recording"
             mainHandler.removeCallbacks(timerRunnable)
             mainHandler.postDelayed(timerRunnable, 1000L)
-            FloatingOverlayService.startForRecording(this, regionMode)
-            updateNotification("Recording screen")
+            FloatingOverlayService.startForRecording(this, if (startedManual) "manual" else regionMode)
+            updateNotification(if (startedManual) "Recording selected region" else "Recording screen")
             broadcastState()
         } catch (ex: Exception) {
             RecordingState.statusMessage = "Capture error: ${ex.message ?: "failed"}"
@@ -544,7 +594,7 @@ class ScreenRecordService : Service() {
 
     private fun pauseCapture() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isRecording && !isPaused) {
-            mediaRecorder?.pause()
+            manualRecorder?.pause() ?: mediaRecorder?.pause()
             isPaused = true
             RecordingState.isPaused = true
             RecordingState.statusMessage = "Paused"
@@ -555,7 +605,7 @@ class ScreenRecordService : Service() {
 
     private fun resumeCapture() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isRecording && isPaused) {
-            mediaRecorder?.resume()
+            manualRecorder?.resume() ?: mediaRecorder?.resume()
             isPaused = false
             RecordingState.isPaused = false
             RecordingState.statusMessage = "Recording"
@@ -568,7 +618,9 @@ class ScreenRecordService : Service() {
         mainHandler.removeCallbacks(timerRunnable)
         val wasRecording = isRecording
         try {
-            if (isRecording) mediaRecorder?.stop()
+            if (isRecording) {
+                manualRecorder?.stop() ?: mediaRecorder?.stop()
+            }
         } catch (_: RuntimeException) {
             // Avoid crash if stopped immediately after start
         } finally {
@@ -581,6 +633,7 @@ class ScreenRecordService : Service() {
                 RecordingState.lastSavedName = currentFileName
                 RecordingState.statusMessage = "Saved to Movies/SRMaster"
             }
+            manualRecorder = null
             mediaRecorder?.reset()
             mediaRecorder?.release()
             mediaRecorder = null

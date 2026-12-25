@@ -172,6 +172,10 @@ class MainActivity : AppCompatActivity() {
                     putExtra(ScreenRecordService.EXTRA_BITRATE, computeBitrate())
                     putExtra(ScreenRecordService.EXTRA_MIC, isMicEnabled() && hasPermission(Manifest.permission.RECORD_AUDIO))
                     putExtra(ScreenRecordService.EXTRA_REGION_MODE, getRegionMode())
+                    putExtra(ScreenRecordService.EXTRA_MANUAL_LEFT, prefs.getFloat("manual_left", 0.08f))
+                    putExtra(ScreenRecordService.EXTRA_MANUAL_TOP, prefs.getFloat("manual_top", 0.15f))
+                    putExtra(ScreenRecordService.EXTRA_MANUAL_RIGHT, prefs.getFloat("manual_right", 0.92f))
+                    putExtra(ScreenRecordService.EXTRA_MANUAL_BOTTOM, prefs.getFloat("manual_bottom", 0.85f))
                 }
                 ContextCompat.startForegroundService(this, intent)
                 moveTaskToBack(true)
@@ -378,8 +382,8 @@ class MainActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
 
         addView(ImageView(this@MainActivity).apply {
-            setImageResource(R.drawable.ic_sr_logo)
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) }
+            setImageResource(R.drawable.ic_sr_logo_lens)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) }
         })
 
         addView(TextView(this@MainActivity).apply {
@@ -399,7 +403,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildScreenCard(): LinearLayout {
         val card = makeToggleCard(
             iconRes = R.drawable.ic_nav_record,
-            title = if (getRegionMode() == "workarea") "No Taskbar" else "Full Screen",
+            title = if (getRegionMode() == "manual") "Select Manual" else "Full Screen",
             subtitle = "${getResolutionLabel()} · ${getFps()} FPS",
             iconTint = textPrimary,
             onClick = { showRegionAndQualityDialog() }
@@ -625,8 +629,8 @@ class MainActivity : AppCompatActivity() {
         val micOn = isMicEnabled()
         val overlayGranted = Settings.canDrawOverlays(this)
 
-        val noTaskbar = getRegionMode() == "workarea"
-        screenCardTitle?.text = if (noTaskbar) "No Taskbar" else "Full Screen"
+        val isManual = getRegionMode() == "manual"
+        screenCardTitle?.text = if (isManual) "Select Manual" else "Full Screen"
         screenCardSub?.text = "${getResolutionLabel()} · ${getFps()} FPS"
         screenCardLayout?.background = roundedCardBg(
             cardActiveColor,
@@ -730,8 +734,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showScreenshotModeDialog() {
         val options = arrayOf(
-            "Full Screen & Copy",
-            "Select Region & Copy"
+            "Full Screen",
+            "Select Region"
         )
         AlertDialog.Builder(this)
             .setTitle("Screenshot Mode")
@@ -1062,8 +1066,8 @@ class MainActivity : AppCompatActivity() {
     private fun showRegionAndQualityDialog() {
         val options = arrayOf(
             "Full Screen",
-            "Full Screen without Taskbar",
-            "HD Resolution & FPS..."
+            "Select Manual",
+            "Quality"
         )
         showDarkChoiceDialog("Recording Region", options) { idx ->
             when (idx) {
@@ -1071,12 +1075,202 @@ class MainActivity : AppCompatActivity() {
                     prefs.edit().putString("region_mode", "fullscreen").apply()
                     refreshDynamicState()
                 }
-                1 -> {
-                    prefs.edit().putString("region_mode", "workarea").apply()
-                    refreshDynamicState()
-                }
+                1 -> showManualRegionPickerDialog()
                 else -> showQuickQualityDialog()
             }
+        }
+    }
+
+    private fun showManualRegionPickerDialog() {
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
+        val initLeft = prefs.getFloat("manual_left", 0.08f).coerceIn(0f, 0.9f)
+        val initTop = prefs.getFloat("manual_top", 0.15f).coerceIn(0f, 0.9f)
+        val initRight = prefs.getFloat("manual_right", 0.92f).coerceIn((initLeft + 0.1f).coerceAtMost(1f), 1f)
+        val initBottom = prefs.getFloat("manual_bottom", 0.85f).coerceIn((initTop + 0.1f).coerceAtMost(1f), 1f)
+
+        val pickerView = ManualRegionPickerView(this, initLeft, initTop, initRight, initBottom)
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            addView(
+                pickerView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#DD14171F"))
+            setPadding(dp(12), dp(36), dp(12), dp(12))
+        }
+        topBar.addView(TextView(this).apply {
+            text = "Drag recording area"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        fun actionBtn(label: String, bgHex: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor(bgHex))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) }
+            setOnClickListener { onClick() }
+        }
+
+        topBar.addView(actionBtn("Save", "#2563EB") {
+            val norm = pickerView.getNormalizedRect()
+            prefs.edit()
+                .putString("region_mode", "manual")
+                .putFloat("manual_left", norm.left)
+                .putFloat("manual_top", norm.top)
+                .putFloat("manual_right", norm.right)
+                .putFloat("manual_bottom", norm.bottom)
+                .apply()
+            refreshDynamicState()
+            dialog.dismiss()
+            val dm = resources.displayMetrics
+            val pw = ((norm.right - norm.left) * dm.widthPixels).roundToInt()
+            val ph = ((norm.bottom - norm.top) * dm.heightPixels).roundToInt()
+            Toast.makeText(this, "Manual region set: ${pw} × ${ph}", Toast.LENGTH_SHORT).show()
+        })
+        topBar.addView(actionBtn("Cancel", "#3B2428") {
+            dialog.dismiss()
+        })
+
+        container.addView(
+            topBar,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        )
+
+        dialog.setContentView(container)
+        dialog.show()
+    }
+
+    private class ManualRegionPickerView(
+        context: Context,
+        initLeft: Float,
+        initTop: Float,
+        initRight: Float,
+        initBottom: Float
+    ) : View(context) {
+        private val dimPaint = Paint().apply { color = Color.parseColor("#8806080E") }
+        private val clearFillPaint = Paint().apply { color = Color.parseColor("#180EA5E9") }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0EA5E9")
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+        }
+        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            style = Paint.Style.FILL
+        }
+        private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E61C1C1E") }
+        private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            textSize = 32f
+            typeface = Typeface.MONOSPACE
+        }
+
+        private var normLeft = initLeft
+        private var normTop = initTop
+        private var normRight = initRight
+        private var normBottom = initBottom
+        private var dragStartX = 0f
+        private var dragStartY = 0f
+
+        fun getNormalizedRect(): RectF = RectF(
+            normLeft.coerceIn(0f, 0.9f),
+            normTop.coerceIn(0f, 0.9f),
+            normRight.coerceIn((normLeft + 0.1f).coerceAtMost(1f), 1f),
+            normBottom.coerceIn((normTop + 0.1f).coerceAtMost(1f), 1f)
+        )
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat().coerceAtLeast(1f)
+            val h = height.toFloat().coerceAtLeast(1f)
+            val l = normLeft * w
+            val t = normTop * h
+            val r = normRight * w
+            val b = normBottom * h
+
+            canvas.drawRect(0f, 0f, w, t, dimPaint)
+            canvas.drawRect(0f, b, w, h, dimPaint)
+            canvas.drawRect(0f, t, l, b, dimPaint)
+            canvas.drawRect(r, t, w, b, dimPaint)
+
+            canvas.drawRect(l, t, r, b, clearFillPaint)
+            canvas.drawRect(l, t, r, b, borderPaint)
+
+            val hr = 11f
+            canvas.drawCircle(l, t, hr, handlePaint)
+            canvas.drawCircle(r, t, hr, handlePaint)
+            canvas.drawCircle(l, b, hr, handlePaint)
+            canvas.drawCircle(r, b, hr, handlePaint)
+
+            val dm = resources.displayMetrics
+            val pw = ((normRight - normLeft) * dm.widthPixels).roundToInt()
+            val ph = ((normBottom - normTop) * dm.heightPixels).roundToInt()
+            val label = "${pw} × ${ph}"
+            val tw = badgeTextPaint.measureText(label)
+            val bx = l.coerceIn(12f, (w - tw - 36f).coerceAtLeast(12f))
+            val by = if (t > 140f) t - 56f else (b + 14f).coerceAtMost(h - 56f)
+            canvas.drawRoundRect(bx, by, bx + tw + 24f, by + 42f, 8f, 8f, badgeBgPaint)
+            canvas.drawText(label, bx + 12f, by + 31f, badgeTextPaint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val w = width.toFloat().coerceAtLeast(1f)
+            val h = height.toFloat().coerceAtLeast(1f)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = event.x.coerceIn(0f, w)
+                    dragStartY = event.y.coerceIn(0f, h)
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val cx = event.x.coerceIn(0f, w)
+                    val cy = event.y.coerceIn(0f, h)
+                    if (abs(cx - dragStartX) > 24f && abs(cy - dragStartY) > 24f) {
+                        val nl = min(dragStartX, cx) / w
+                        val nr = max(dragStartX, cx) / w
+                        val nt = min(dragStartY, cy) / h
+                        val nb = max(dragStartY, cy) / h
+                        if (nr - nl >= 0.1f && nb - nt >= 0.1f) {
+                            normLeft = nl.coerceIn(0f, 0.9f)
+                            normTop = nt.coerceIn(0f, 0.9f)
+                            normRight = nr.coerceIn((normLeft + 0.1f).coerceAtMost(1f), 1f)
+                            normBottom = nb.coerceIn((normTop + 0.1f).coerceAtMost(1f), 1f)
+                            invalidate()
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    invalidate()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
         }
     }
 
@@ -1093,7 +1287,7 @@ class MainActivity : AppCompatActivity() {
             "1440p" to 30,
             "1080p" to 60
         )
-        showDarkChoiceDialog("Capture Quality", options) { idx ->
+        showDarkChoiceDialog("Quality", options) { idx ->
             val (res, fps) = presets[idx]
             prefs.edit().putString("resolution", res).putInt("fps", fps).apply()
             refreshDynamicState()
@@ -1101,6 +1295,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
+        var dlg: AlertDialog? = null
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(16))
@@ -1109,13 +1304,17 @@ class MainActivity : AppCompatActivity() {
 
         container.addView(dialogTitle("Settings"))
 
-        val regionOptions = listOf("Full Screen", "No Taskbar")
-        val activeRegionLabel = if (getRegionMode() == "workarea") "No Taskbar" else "Full Screen"
+        val regionOptions = listOf("Full Screen", "Select Manual")
+        val activeRegionLabel = if (getRegionMode() == "manual") "Select Manual" else "Full Screen"
         container.addView(settingLabel("Recording Region"))
         container.addView(buildChipRow(regionOptions, activeRegionLabel) { picked ->
-            val mode = if (picked == "No Taskbar") "workarea" else "fullscreen"
-            prefs.edit().putString("region_mode", mode).apply()
-            refreshDynamicState()
+            if (picked == "Select Manual") {
+                dlg?.dismiss()
+                showManualRegionPickerDialog()
+            } else {
+                prefs.edit().putString("region_mode", "fullscreen").apply()
+                refreshDynamicState()
+            }
         })
 
         val resOptions = listOf("720p", "1080p", "1440p", "4K")
@@ -1143,8 +1342,6 @@ class MainActivity : AppCompatActivity() {
         container.addView(buildChipRow(cdOptions, "${getCountdown()}s") { picked ->
             prefs.edit().putInt("countdown", picked.removeSuffix("s").toInt()).apply()
         })
-
-        var dlg: AlertDialog? = null
 
         val overlayRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1553,7 +1750,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---- Preferences & Sizing Helpers ----
-    private fun getRegionMode(): String = prefs.getString("region_mode", "fullscreen") ?: "fullscreen"
+    private fun getRegionMode(): String = when (prefs.getString("region_mode", "fullscreen")) {
+        "manual" -> "manual"
+        else -> "fullscreen"
+    }
     private fun getResolutionLabel(): String = prefs.getString("resolution", "1080p") ?: "1080p"
     private fun getFps(): Int = prefs.getInt("fps", 30)
     private fun getQualityLabel(): String = when (prefs.getString("quality", "HD Eco")) {

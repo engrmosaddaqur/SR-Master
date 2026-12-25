@@ -4,54 +4,50 @@
     android:height="48dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Obsidian rounded digital tile base -->
+    <!-- Obsidian circular camera lens barrel -->
     <path
-        android:fillColor="#0B0E17"
-        android:pathData="M24,4 L84,4 A20,20 0 0,1 104,24 L104,84 A20,20 0 0,1 84,104 L24,104 A20,20 0 0,1 4,84 L4,24 A20,20 0 0,1 24,4 Z" />
-    <!-- Chamfered neon viewfinder frame -->
+        android:fillColor="#070B14"
+        android:pathData="M54,6 A48,48 0 1,1 53.99,6 Z" />
     <path
-        android:fillColor="#00000000"
-        android:pathData="M29,15 L79,15 L93,29 L93,79 L79,93 L29,93 L15,79 L15,29 Z"
-        android:strokeWidth="4"
-        android:strokeColor="#6C63FF"
-        android:strokeLineJoin="round" />
+        android:fillColor="#1A202E"
+        android:pathData="M54,10 A44,44 0 1,1 53.99,10 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#4A5568" />
     <path
-        android:fillColor="#00000000"
-        android:pathData="M79,15 L93,29 L93,79 L79,93 L54,93"
-        android:strokeWidth="4"
-        android:strokeColor="#00E5C4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <!-- Digital corner reticle ticks -->
+        android:fillColor="#0F1420"
+        android:pathData="M54,18 A36,36 0 1,1 53.99,18 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#2D3748" />
+    <!-- Optical sapphire-cyan glass element -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M23,35 L23,28 L28,23 L36,23 M72,23 L80,23 L85,28 L85,35 M85,73 L85,80 L80,85 L72,85 M36,85 L28,85 L23,80 L23,73"
+        android:fillColor="#0B2340"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
         android:strokeWidth="2.4"
-        android:strokeColor="#38BDF8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <!-- Hexagonal digital aperture -->
+        android:strokeColor="#22D3EE" />
+    <!-- Curved aperture blades -->
     <path
-        android:fillColor="#131926"
-        android:pathData="M54,28 L76,41 L76,67 L54,80 L32,67 L32,41 Z"
-        android:strokeWidth="3"
-        android:strokeColor="#22D3EE"
-        android:strokeLineJoin="round" />
-    <!-- Shutter blades -->
+        android:fillColor="#111827"
+        android:pathData="M54,32 A22,22 0 1,1 53.99,32 Z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#38BDF8" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,28 L64,46.5 M76,41 L61.5,56 M76,67 L54,62.5 M54,80 L44,61.5 M32,67 L46.5,52 M32,41 L54,45.5"
-        android:strokeWidth="2.1"
-        android:strokeColor="#6C63FF"
+        android:pathData="M54,32 L61,48 M73,43 L59,55 M73,65 L54,60 M54,76 L47,60 M35,65 L49,53 M35,43 L54,48"
+        android:strokeWidth="1.8"
+        android:strokeColor="#475569"
         android:strokeLineCap="round" />
-    <!-- Glowing red REC core -->
+    <!-- Specular curved glass reflection -->
+    <path
+        android:fillColor="#5538BDF8"
+        android:pathData="M34,38 A24,24 0 0,1 58,27 A20,20 0 0,0 38,44 Z" />
+    <!-- Ruby-red REC optical center dot -->
     <path
         android:fillColor="#44FF3B4E"
-        android:pathData="M54,39 A15,15 0 1,1 53.99,39 Z" />
+        android:pathData="M54,45 A9,9 0 1,1 53.99,45 Z" />
     <path
-        android:fillColor="#FF3B4E"
-        android:pathData="M54,42.5 A11.5,11.5 0 1,1 53.99,42.5 Z" />
+        android:fillColor="#FF2D55"
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z" />
     <path
-        android:fillColor="#AAFFFFFF"
-        android:pathData="M50,47 A3.2,3.2 0 1,1 49.99,47 Z" />
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M52,50 A1.8,1.8 0 1,1 51.99,50 Z" />
 </vector>
