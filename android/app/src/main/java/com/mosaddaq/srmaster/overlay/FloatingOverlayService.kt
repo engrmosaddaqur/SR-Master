@@ -75,6 +75,9 @@ class FloatingOverlayService : Service() {
     private var pendingRestoreRunnable: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var autoFadeRunnable: Runnable? = null
+    private val bubbleSizeDp = 28 // Half of the previous 56dp size
+    private val bubbleIdleFadeDelayMs = 10_000L
+    private val bubbleIdleAlpha = 0.20f // 80% reduced visibility when idle
 
     private val toolsAutoHideMs = 10_000L
     private var toolsLastActivityMs = 0L
@@ -339,8 +342,11 @@ class FloatingOverlayService : Service() {
             val cx = width / 2f
             val cy = height / 2f
             val minDim = minOf(width, height).toFloat()
-            val outerR = minDim / 2f - 4f * density
-            val bodyR = outerR - 3f * density
+            val scale = (minDim / (56f * density)).coerceIn(0.45f, 1.5f)
+            val s = density * scale
+
+            val outerR = minDim / 2f - 1.5f * density
+            val bodyR = outerR - 1.4f * density
 
             val accent = when {
                 isRecordingState && isPausedState -> Color.parseColor("#F59E0B")
@@ -348,97 +354,92 @@ class FloatingOverlayService : Service() {
                 else -> Color.parseColor("#0EA5E9")
             }
 
-            // 1. Ambient neon outer pulse halo
+            // 1. Subtle translucent outer pulse halo
             val pulseWave = 0.5f + 0.5f * sin(pulsePhase * Math.PI * 2.0).toFloat()
             glowPaint.color = accent
-            glowPaint.alpha = if (isRecordingState && !isPausedState) (48 + 72 * pulseWave).toInt() else 60
-            glowPaint.strokeWidth = (if (isRecordingState && !isPausedState) 3.5f + 2f * pulseWave else 2.5f) * density
+            glowPaint.alpha = if (isRecordingState && !isPausedState) (55 + 75 * pulseWave).toInt() else 72
+            glowPaint.strokeWidth = (if (isRecordingState && !isPausedState) 1.6f + 0.7f * pulseWave else 1.2f) * density
             canvas.drawCircle(cx, cy, outerR, glowPaint)
 
-            // 2. Deep obsidian digital glass body
-            bgPaint.color = Color.parseColor("#EA0E1117")
+            // 2. Transparent glass body so underlying screen remains clearly visible
+            bgPaint.color = Color.parseColor("#360E1117")
             canvas.drawCircle(cx, cy, bodyR, bgPaint)
 
-            // Subtle inner dark glass rim highlight
-            ringPaint.color = Color.parseColor("#2AFFFFFF")
-            ringPaint.strokeWidth = 1f * density
-            canvas.drawCircle(cx, cy, bodyR - 1.5f * density, ringPaint)
+            // Delicate glass rim highlight
+            ringPaint.color = Color.parseColor("#44FFFFFF")
+            ringPaint.strokeWidth = 0.8f * density
+            canvas.drawCircle(cx, cy, bodyR - 0.6f * density, ringPaint)
 
-            // 3. 12-segment precision HUD dial ticks
-            val tickOuter = bodyR - 2.5f * density
-            val tickInner = bodyR - 5.2f * density
-            tickPaint.strokeWidth = 1.1f * density
-            for (i in 0 until 12) {
-                val angle = Math.toRadians((i * 30.0) - 90.0)
-                val major = i % 3 == 0
-                tickPaint.color = if (major) accent else Color.parseColor("#55A1A1AA")
-                tickPaint.alpha = if (major) 210 else 110
+            // 3. Minimal cardinal dial ticks (kept crisp at 28dp)
+            val tickOuter = bodyR - 1.3f * density
+            val tickInner = bodyR - 2.9f * density
+            tickPaint.strokeWidth = 0.9f * density
+            for (i in 0 until 4) {
+                val angle = Math.toRadians((i * 90.0) - 90.0)
+                tickPaint.color = accent
+                tickPaint.alpha = 185
                 val x1 = cx + (tickOuter * cos(angle)).toFloat()
                 val y1 = cy + (tickOuter * sin(angle)).toFloat()
-                val x2 = cx + ((if (major) tickInner - 1f * density else tickInner) * cos(angle)).toFloat()
-                val y2 = cy + ((if (major) tickInner - 1f * density else tickInner) * sin(angle)).toFloat()
+                val x2 = cx + (tickInner * cos(angle)).toFloat()
+                val y2 = cy + (tickInner * sin(angle)).toFloat()
                 canvas.drawLine(x1, y1, x2, y2, tickPaint)
             }
 
-            // 4. Sweeping digital progress ring bezel
-            val arcInset = bodyR - 1.0f * density
+            // 4. Sweeping translucent progress ring bezel
+            val arcInset = bodyR - 0.5f * density
             arcRect.set(cx - arcInset, cy - arcInset, cx + arcInset, cy + arcInset)
             ringPaint.color = accent
-            ringPaint.alpha = if (isRecordingState) 255 else 210
-            ringPaint.strokeWidth = 2.2f * density
+            ringPaint.alpha = if (isRecordingState) 235 else 190
+            ringPaint.strokeWidth = 1.4f * density
             if (isRecordingState) {
-                val baseSweep = ((elapsedSec % 60L) * 6f).coerceAtLeast(18f)
+                val baseSweep = ((elapsedSec % 60L) * 6f).coerceAtLeast(24f)
                 canvas.drawArc(arcRect, -90f, baseSweep, false, ringPaint)
-                // Secondary dim full track
                 ringPaint.alpha = 55
-                ringPaint.strokeWidth = 1.2f * density
+                ringPaint.strokeWidth = 0.8f * density
                 canvas.drawCircle(cx, cy, arcInset, ringPaint)
             } else {
                 canvas.drawArc(arcRect, -65f, 110f, false, ringPaint)
                 canvas.drawArc(arcRect, 115f, 110f, false, ringPaint)
             }
 
-            // 5. Crisp center digital readout / glyph
+            // 5. Crisp scaled center readout / glyph
             when {
                 isRecordingState && isPausedState -> {
-                    // Amber double pause bars + tiny paused time
-                    val bw = 3.2f * density
-                    val bh = 10f * density
-                    val gap = 3.2f * density
-                    val barTop = cy - 9.5f * density
+                    val bw = 3.2f * s
+                    val bh = 10f * s
+                    val gap = 3.2f * s
+                    val barTop = cy - 9.5f * s
                     dotPaint.color = accent
-                    canvas.drawRoundRect(cx - gap - bw, barTop, cx - gap, barTop + bh, 1.5f * density, 1.5f * density, dotPaint)
-                    canvas.drawRoundRect(cx + gap, barTop, cx + gap + bw, barTop + bh, 1.5f * density, 1.5f * density, dotPaint)
+                    canvas.drawRoundRect(cx - gap - bw, barTop, cx - gap, barTop + bh, 1.5f * s, 1.5f * s, dotPaint)
+                    canvas.drawRoundRect(cx + gap, barTop, cx + gap + bw, barTop + bh, 1.5f * s, 1.5f * s, dotPaint)
 
                     textPaint.color = Color.parseColor("#FDE68A")
-                    textPaint.textSize = 9.2f * density
-                    canvas.drawText(formatMiniTime(elapsedSec), cx, cy + 12.5f * density, textPaint)
+                    textPaint.textSize = (5.4f * density).coerceAtLeast(9.2f * s)
+                    canvas.drawText(formatMiniTime(elapsedSec), cx, cy + 12.0f * s, textPaint)
                 }
                 isRecordingState -> {
-                    // Pulsing crimson digital dot + crisp live monospace timer
-                    val dotR = (3.4f + 0.9f * pulseWave) * density
+                    val dotR = (3.8f + 1.0f * pulseWave) * s
                     dotPaint.color = accent
-                    canvas.drawCircle(cx, cy - 7.5f * density, dotR, dotPaint)
+                    canvas.drawCircle(cx, cy - 7.5f * s, dotR, dotPaint)
                     dotPaint.color = Color.WHITE
-                    canvas.drawCircle(cx, cy - 7.5f * density, dotR * 0.42f, dotPaint)
+                    canvas.drawCircle(cx, cy - 7.5f * s, dotR * 0.42f, dotPaint)
 
                     textPaint.color = Color.WHITE
-                    textPaint.textSize = 9.8f * density
-                    canvas.drawText(formatMiniTime(elapsedSec), cx, cy + 9.5f * density, textPaint)
+                    textPaint.textSize = (5.5f * density).coerceAtLeast(9.8f * s)
+                    canvas.drawText(formatMiniTime(elapsedSec), cx, cy + 10.0f * s, textPaint)
                 }
                 else -> {
-                    // Idle / Ready: glowing cyan aperture + crisp "REC" digital dot
-                    val coreR = 9.5f * density
-                    ringPaint.color = Color.parseColor("#880EA5E9")
-                    ringPaint.strokeWidth = 1.4f * density
+                    val coreR = 11.5f * s
+                    ringPaint.color = Color.parseColor("#990EA5E9")
+                    ringPaint.strokeWidth = 1.0f * density
                     canvas.drawCircle(cx, cy, coreR, ringPaint)
 
-                    dotPaint.color = Color.parseColor("#FF2D55")
-                    canvas.drawCircle(cx, cy - 3.0f * density, 3.6f * density, dotPaint)
+                    dotPaint.color = Color.parseColor("#E6FF2D55")
+                    canvas.drawCircle(cx, cy - 3.6f * s, 4.4f * s, dotPaint)
 
                     textPaint.color = Color.parseColor("#E0F2FE")
-                    textPaint.textSize = 7.4f * density
-                    canvas.drawText("REC", cx, cy + 8.8f * density, textPaint)
+                    textPaint.textSize = (5.1f * density).coerceAtLeast(7.4f * s)
+                    canvas.drawText("REC", cx, cy + 10.5f * s, textPaint)
                 }
             }
         }
@@ -453,13 +454,15 @@ class FloatingOverlayService : Service() {
 
     private fun showBubble() {
         if (bubbleView != null) {
+            bubbleView?.animate()?.cancel()
+            bubbleView?.alpha = 1f
             refreshBubbleAppearance()
             scheduleFade()
             return
         }
 
-        val size = dp(56)
-        val view = DigitalBubbleView(this).apply { alpha = 0.92f }
+        val size = dp(bubbleSizeDp)
+        val view = DigitalBubbleView(this).apply { alpha = 1f }
 
         val dm = resources.displayMetrics
         val params = WindowManager.LayoutParams(
@@ -485,6 +488,7 @@ class FloatingOverlayService : Service() {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     cancelFade()
+                    view.animate().cancel()
                     view.alpha = 1f
                     downRawX = ev.rawX
                     downRawY = ev.rawY
@@ -496,7 +500,7 @@ class FloatingOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downRawX).toInt()
                     val dy = (ev.rawY - downRawY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                    if (abs(dx) > dp(5) || abs(dy) > dp(5)) {
                         moved = true
                         cancelPendingSingleTap()
                         lastBubbleTapMs = 0L
@@ -627,9 +631,10 @@ class FloatingOverlayService : Service() {
         cancelFade()
         if (menuOpen || toolsOpen) return
         autoFadeRunnable = Runnable {
-            bubbleView?.animate()?.alpha(0.72f)?.setDuration(300L)?.start()
+            // After 10s of inactivity, reduce bubble visibility by 80% (alpha = 0.20f)
+            bubbleView?.animate()?.alpha(bubbleIdleAlpha)?.setDuration(400L)?.start()
         }
-        mainHandler.postDelayed(autoFadeRunnable!!, 3200L)
+        mainHandler.postDelayed(autoFadeRunnable!!, bubbleIdleFadeDelayMs)
     }
 
     private fun cancelFade() {
@@ -643,6 +648,7 @@ class FloatingOverlayService : Service() {
         if (menuView != null) return
         closePopups()
         cancelFade()
+        bubbleView?.animate()?.cancel()
         bubbleView?.alpha = 1f
 
         val isRec = RecordingState.isRecording
@@ -651,9 +657,9 @@ class FloatingOverlayService : Service() {
         lastMenuIsPaused = isPaused
 
         val accentRim = when {
-            isRec && isPaused -> "#66F59E0B"
-            isRec -> "#66FF2D55"
-            else -> "#660EA5E9"
+            isRec && isPaused -> "#55F59E0B"
+            isRec -> "#55FF2D55"
+            else -> "#550EA5E9"
         }
 
         val panel = LinearLayout(this).apply {
@@ -661,7 +667,7 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#F510131A"))
+                setColor(Color.parseColor("#5910131A"))
                 setStroke(dp(1), Color.parseColor(accentRim))
             }
             setPadding(dp(9), dp(8), dp(9), dp(8))
@@ -749,8 +755,9 @@ class FloatingOverlayService : Service() {
 
         val dm = resources.displayMetrics
         val menuW = dp(164)
-        val bubbleOnRight = bp.x + dp(28) >= dm.widthPixels / 2
-        val targetX = if (bubbleOnRight) (bp.x - menuW - dp(8)).coerceAtLeast(dp(8)) else (bp.x + dp(64)).coerceAtMost(dm.widthPixels - menuW - dp(8))
+        val bubblePx = dp(bubbleSizeDp)
+        val bubbleOnRight = bp.x + bubblePx / 2 >= dm.widthPixels / 2
+        val targetX = if (bubbleOnRight) (bp.x - menuW - dp(8)).coerceAtLeast(dp(8)) else (bp.x + bubblePx + dp(8)).coerceAtMost(dm.widthPixels - menuW - dp(8))
         val targetY = bp.y.coerceIn(dp(28), dm.heightPixels - dp(235))
 
         val params = WindowManager.LayoutParams(
@@ -809,7 +816,7 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(9).toFloat()
-                setColor(Color.parseColor("#18FFFFFF"))
+                setColor(Color.parseColor("#24FFFFFF"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -938,8 +945,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(11).toFloat()
-                setColor(Color.parseColor("#F516171C"))
-                setStroke(dp(1), Color.parseColor("#383A45"))
+                setColor(Color.parseColor("#5516171C"))
+                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
             }
         }
 
@@ -1107,7 +1114,7 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(6).toFloat()
-                setColor(Color.parseColor("#24262E"))
+                setColor(Color.parseColor("#28FFFFFF"))
             }
             setOnClickListener {
                 touchToolsActivity()
@@ -1155,7 +1162,7 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(6).toFloat()
-                setColor(Color.parseColor("#24262E"))
+                setColor(Color.parseColor("#28FFFFFF"))
             }
             setOnClickListener {
                 touchToolsActivity()
@@ -1243,8 +1250,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#F516171C"))
-                setStroke(dp(1), Color.parseColor("#383A45"))
+                setColor(Color.parseColor("#6616171C"))
+                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
             }
             setPadding(dp(9), dp(8), dp(9), dp(8))
         }
@@ -1328,8 +1335,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#F516171C"))
-                setStroke(dp(1), Color.parseColor("#383A45"))
+                setColor(Color.parseColor("#6616171C"))
+                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
             }
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
