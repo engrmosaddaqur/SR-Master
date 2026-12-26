@@ -17,9 +17,9 @@ namespace SRMaster.Overlay;
 /// - Exact 4 tool pairs (Pointer, Pen, HL, Rect, Circle, Arrow, Line, Step Badge) + full-width Blackboard.
 /// - Independent per-tool Color ("CLR" pill) and Line Thickness (3 graduated bars + live px readout) glass popups.
 /// - Eraser removed; centered full-width Undo directly above Delete/Clear All.
-/// - Tappable 10s auto-hide timeline bar (blue = ON, amber = OFF) collapsing into a translucent floating button.
+/// - Tappable 10s auto-hide timeline bar (blue = ON, amber = OFF) that collapses the toolbar while keeping markings visible.
 ///
-/// The Toolbar, Popups, and Floating Button ALL apply Win32 WDA_EXCLUDEFROMCAPTURE so they NEVER
+/// The Toolbar and Popups apply Win32 WDA_EXCLUDEFROMCAPTURE so they NEVER
 /// appear in recorded videos or screenshots, while live markings on AnnotationOverlayWindow DO appear.
 /// </summary>
 public sealed class FloatingControlController : IDisposable
@@ -57,7 +57,6 @@ public sealed class FloatingControlController : IDisposable
     private readonly Rectangle[] _thicknessBarGlyphs = new Rectangle[3];
 
     private Window? _toolbarWindow;
-    private Window? _miniButtonWindow;
     private Window? _colorPopupWindow;
     private Window? _thicknessPopupWindow;
     private AnnotationOverlayWindow? _annotationWindow;
@@ -87,8 +86,6 @@ public sealed class FloatingControlController : IDisposable
     private bool _isThicknessPopupOpen;
     private bool _hasCustomToolbarPos;
     private bool _isDraggingToolbar;
-    private bool _isDraggingMini;
-    private bool _miniMoved;
     private Point _dragStartScreen;
     private double _dragStartLeft;
     private double _dragStartTop;
@@ -248,7 +245,6 @@ public sealed class FloatingControlController : IDisposable
         if (!_hasCustomToolbarPos) PositionToolbarRightCenter();
         else ClampToolbarToWorkArea();
 
-        _miniButtonWindow?.Hide();
         _isAutoHidden = false;
         _toolbarWindow.Opacity = 0.0;
         _toolbarWindow.Show();
@@ -278,12 +274,6 @@ public sealed class FloatingControlController : IDisposable
 
         // Keep existing live markings visible; let clicks pass straight through while collapsed
         _annotationWindow?.SetTool(OverlayTool.Pointer);
-
-        if (_miniButtonWindow == null) BuildMiniButtonWindow();
-        PositionMiniButtonBesideToolbarEdge();
-        _miniButtonWindow!.Opacity = 0.0;
-        _miniButtonWindow.Show();
-        AnimateWindowOpacity(_miniButtonWindow, 0.0, 1.0, 180);
         _onToolsVisibilityChanged?.Invoke(false);
     }
 
@@ -294,7 +284,6 @@ public sealed class FloatingControlController : IDisposable
         _isToolsOpen = false;
         _isAutoHidden = false;
         _toolbarWindow?.Hide();
-        _miniButtonWindow?.Hide();
         if (_annotationWindow != null)
         {
             if (_annotationWindow.IsWhiteboardActive)
@@ -319,7 +308,6 @@ public sealed class FloatingControlController : IDisposable
         _annotationWindow?.SetTool(OverlayTool.Pointer);
         _annotationWindow?.Hide();
         _toolbarWindow?.Hide();
-        _miniButtonWindow?.Hide();
         _isToolsOpen = false;
         _isAutoHidden = false;
         _onToolsVisibilityChanged?.Invoke(false);
@@ -701,121 +689,8 @@ public sealed class FloatingControlController : IDisposable
         return false;
     }
 
-    // ================ AUTO-HIDE TRANSLUCENT FLOATING BUTTON ================
-
-    private void BuildMiniButtonWindow()
-    {
-        var win = new Window
-        {
-            Title = "SR Master Draw Tools Button",
-            Width = 36,
-            Height = 36,
-            WindowStyle = WindowStyle.None,
-            AllowsTransparency = true,
-            Background = Brushes.Transparent,
-            Topmost = true,
-            ShowInTaskbar = false,
-            ResizeMode = ResizeMode.NoResize
-        };
-
-        var root = new Grid
-        {
-            Width = 36,
-            Height = 36,
-            Cursor = Cursors.Hand,
-            ToolTip = "Click to show Drawing Toolbar (Drag to move)"
-        };
-        root.Children.Add(new Ellipse
-        {
-            Width = 34,
-            Height = 34,
-            Fill = new SolidColorBrush(Color.FromArgb(0x36, 0x0E, 0x11, 0x17)),
-            Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0x0E, 0xA5, 0xE9)),
-            StrokeThickness = 1.5
-        });
-        root.Children.Add(new Ellipse
-        {
-            Width = 28,
-            Height = 28,
-            Stroke = new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF)),
-            StrokeThickness = 0.8
-        });
-        root.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M4,20 L8,19 L19,8 L16,5 L5,16 Z M13.5,7.5 L16.5,10.5"),
-            Width = 14,
-            Height = 14,
-            Stretch = Stretch.Uniform,
-            Stroke = new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE)),
-            StrokeThickness = 1.8,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        root.MouseLeftButtonDown += (_, e) =>
-        {
-            _isDraggingMini = true;
-            _miniMoved = false;
-            _dragStartScreen = win.PointToScreen(e.GetPosition(win));
-            _dragStartLeft = win.Left;
-            _dragStartTop = win.Top;
-            root.CaptureMouse();
-        };
-        root.MouseMove += (_, e) =>
-        {
-            if (!_isDraggingMini) return;
-            var cur = win.PointToScreen(e.GetPosition(win));
-            if (Math.Abs(cur.X - _dragStartScreen.X) > 4 || Math.Abs(cur.Y - _dragStartScreen.Y) > 4)
-                _miniMoved = true;
-            if (!_miniMoved) return;
-            var dpi = VisualTreeHelper.GetDpi(win);
-            win.Left = _dragStartLeft + (cur.X - _dragStartScreen.X) / dpi.DpiScaleX;
-            win.Top = _dragStartTop + (cur.Y - _dragStartScreen.Y) / dpi.DpiScaleY;
-        };
-        root.MouseLeftButtonUp += (_, _) =>
-        {
-            if (!_isDraggingMini) return;
-            _isDraggingMini = false;
-            root.ReleaseMouseCapture();
-            if (!_miniMoved)
-            {
-                OpenTools();
-            }
-        };
-
-        win.Content = root;
-        win.SourceInitialized += (_, _) =>
-        {
-            NativeMethods.ConfigureFloatingToolWindow(win, noActivate: true);
-            NativeMethods.ExcludeFromCapture(win);
-        };
-
-        _miniButtonWindow = win;
-    }
-
     private double CurrentToolbarHeight =>
         _toolbarWindow != null && _toolbarWindow.ActualHeight > 0 ? _toolbarWindow.ActualHeight : 330.0;
-
-    private void PositionMiniButtonBesideToolbarEdge()
-    {
-        if (_miniButtonWindow == null) return;
-        var area = SystemParameters.WorkArea;
-        if (_toolbarWindow != null)
-        {
-            double midY = _toolbarWindow.Top + CurrentToolbarHeight / 2.0 - 18.0;
-            bool onRight = (_toolbarWindow.Left + ToolbarWidthDiu / 2.0) >= (area.Left + area.Width / 2.0);
-            _miniButtonWindow.Left = onRight ? area.Right - 42 : area.Left + 6;
-            _miniButtonWindow.Top = Math.Clamp(midY, area.Top + 10, area.Bottom - 42);
-        }
-        else
-        {
-            _miniButtonWindow.Left = area.Right - 42;
-            _miniButtonWindow.Top = area.Top + (area.Height - 36) / 2.0;
-        }
-    }
 
     private static StackPanel MakeToolRow() => new()
     {
@@ -1393,12 +1268,10 @@ public sealed class FloatingControlController : IDisposable
         _autoHideTimer.Stop();
         try { _thicknessPopupWindow?.Close(); } catch { }
         try { _colorPopupWindow?.Close(); } catch { }
-        try { _miniButtonWindow?.Close(); } catch { }
         try { _toolbarWindow?.Close(); } catch { }
         try { _annotationWindow?.Close(); } catch { }
         _thicknessPopupWindow = null;
         _colorPopupWindow = null;
-        _miniButtonWindow = null;
         _toolbarWindow = null;
         _annotationWindow = null;
     }
