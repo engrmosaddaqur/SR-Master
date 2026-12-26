@@ -15,10 +15,10 @@
         FontFamily="Segoe UI">
 
     <Window.Resources>
-        <!-- Compact Floating Bar Tool Toggle Button -->
+        <!-- Compact Floating Bar Tool Toggle Button (Transparent glass matching Android) -->
         <Style x:Key="BarToolBtn" TargetType="Button">
-            <Setter Property="Background" Value="#252529" />
-            <Setter Property="BorderBrush" Value="#34343A" />
+            <Setter Property="Background" Value="#28FFFFFF" />
+            <Setter Property="BorderBrush" Value="#44FFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Width" Value="22" />
             <Setter Property="Height" Value="26" />
@@ -36,7 +36,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#323238" />
+                                <Setter TargetName="bd" Property="Background" Value="#42FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bd" Property="Opacity" Value="0.82" />
@@ -62,7 +62,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#303036" />
+                                <Setter TargetName="bd" Property="Background" Value="#28FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bd" Property="Opacity" Value="0.78" />
@@ -75,9 +75,9 @@
 
         <!-- Chip Button for Settings Drawer -->
         <Style x:Key="ChipBtn" TargetType="Button">
-            <Setter Property="Background" Value="#2A2A2C" />
-            <Setter Property="Foreground" Value="#D4D4D8" />
-            <Setter Property="BorderBrush" Value="#3A3A3D" />
+            <Setter Property="Background" Value="#28FFFFFF" />
+            <Setter Property="Foreground" Value="#F5F5F7" />
+            <Setter Property="BorderBrush" Value="#44FFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -155,8 +155,8 @@
         </Style>
 
         <Style x:Key="DarkMenu" TargetType="ContextMenu">
-            <Setter Property="Background" Value="#202024" />
-            <Setter Property="BorderBrush" Value="#3A3A40" />
+            <Setter Property="Background" Value="#9916171C" />
+            <Setter Property="BorderBrush" Value="#55FFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Foreground" Value="#F5F5F7" />
             <Setter Property="Padding" Value="4" />
@@ -177,10 +177,10 @@
         </Style>
     </Window.Resources>
 
-    <!-- Exact 4" x 0.5" (384 x 48 DIU at 96 DPI) Default Floating Bar -->
+    <!-- Exact 4" x 0.5" (384 x 48 DIU at 96 DPI) Transparent Glass Floating Bar -->
     <Border CornerRadius="10"
-            Background="#F2191A1E"
-            BorderBrush="#3C3C44"
+            Background="#5516171C"
+            BorderBrush="#55FFFFFF"
             BorderThickness="1">
         <StackPanel>
             <!-- 1. SINGLE-ROW COMPACT BAR (Exact Height = 46 + 2px border = 48px = 0.5") -->
@@ -246,7 +246,7 @@
                         </Button.ContextMenu>
                     </Button>
 
-                    <Border Width="1" Height="20" Background="#32323A" Margin="4,0,3,0" />
+                    <Border Width="1" Height="20" Background="#44FFFFFF" Margin="4,0,3,0" />
                 </StackPanel>
 
                 <!-- Center: Digital Red REC / STOP Circle + Compact Pause & Timer (when recording) -->
@@ -264,7 +264,7 @@
 
                 <!-- Right: Library, Settings, Menu, Pin, Min, Close -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="1" Height="20" Background="#32323A" Margin="3,0,3,0" />
+                    <Border Width="1" Height="20" Background="#44FFFFFF" Margin="3,0,3,0" />
 
                     <Button x:Name="VideoListBtn" Style="{StaticResource BarIconBtn}" ToolTip="Saved Videos" Click="ToggleVideoListDrawer_Click">
                         <Path Data="M4,7 L6,7 M9,7 L20,7 M4,12 L6,12 M9,12 L20,12 M4,17 L6,17 M9,17 L20,17"
@@ -311,7 +311,7 @@
             </Grid>
 
             <!-- 2. EXPANDABLE VIDEO LIST DRAWER (Hidden by default so bar is exact 4" x 0.5") -->
-            <Border x:Name="VideoListDrawer" Visibility="Collapsed" BorderBrush="#2E2E34" BorderThickness="0,1,0,0" Background="#16161A" CornerRadius="0,0,10,10" Padding="10,8">
+            <Border x:Name="VideoListDrawer" Visibility="Collapsed" BorderBrush="#44FFFFFF" BorderThickness="0,1,0,0" Background="#7716171C" CornerRadius="0,0,10,10" Padding="10,8">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,6">
                         <TextBlock x:Name="LibraryCountText" Text="Saved Captures (0)" FontSize="11" FontWeight="SemiBold" Foreground="#D4D4D8" DockPanel.Dock="Left" VerticalAlignment="Center" />
@@ -328,7 +328,7 @@
             </Border>
 
             <!-- 3. EXPANDABLE SETTINGS DRAWER (Hidden by default so bar is exact 4" x 0.5") -->
-            <Border x:Name="SettingsDrawer" Visibility="Collapsed" BorderBrush="#2E2E34" BorderThickness="0,1,0,0" Background="#16161A" CornerRadius="0,0,10,10" Padding="10,8">
+            <Border x:Name="SettingsDrawer" Visibility="Collapsed" BorderBrush="#44FFFFFF" BorderThickness="0,1,0,0" Background="#7716171C" CornerRadius="0,0,10,10" Padding="10,8">
                 <StackPanel>
                     <TextBlock Text="Resolution" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
                     <WrapPanel Margin="0,0,0,4">
