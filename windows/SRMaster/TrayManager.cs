@@ -69,6 +69,7 @@ internal sealed class TrayManager : IDisposable
     private readonly ToolStripMenuItem _shotItem;
     private readonly ToolStripMenuItem _regionShotItem;
     private readonly ToolStripMenuItem _toolsItem;
+    private readonly ToolStripMenuItem _bubbleItem;
     private readonly ToolStripMenuItem _videosItem;
     private readonly ToolStripMenuItem _shotsDirItem;
     private readonly ToolStripMenuItem _startupItem;
@@ -82,6 +83,7 @@ internal sealed class TrayManager : IDisposable
         Action onScreenshot,
         Action onRegionScreenshot,
         Action onToggleTools,
+        Action onToggleBubble,
         Action onOpenVideos,
         Action onOpenShots,
         Action onToggleStartup,
@@ -105,6 +107,7 @@ internal sealed class TrayManager : IDisposable
         _shotItem = MakeItem("Screenshot & Copy (PNG)", onScreenshot);
         _regionShotItem = MakeItem("Screenshot — Select Region...", onRegionScreenshot);
         _toolsItem = MakeItem("Toggle Drawing Toolbar", onToggleTools);
+        _bubbleItem = MakeItem("Toggle Floating Bubble", onToggleBubble);
         _videosItem = MakeItem("Open Videos Folder", onOpenVideos);
         _shotsDirItem = MakeItem("Open Screenshots Folder", onOpenShots);
         _startupItem = MakeItem("Start with Windows", onToggleStartup);
@@ -118,6 +121,7 @@ internal sealed class TrayManager : IDisposable
         menu.Items.Add(_shotItem);
         menu.Items.Add(_regionShotItem);
         menu.Items.Add(_toolsItem);
+        menu.Items.Add(_bubbleItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_videosItem);
         menu.Items.Add(_shotsDirItem);

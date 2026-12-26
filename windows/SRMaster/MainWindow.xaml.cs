@@ -37,6 +37,7 @@ public partial class MainWindow : Window
 {
     private readonly GraphicsCaptureEngine _engine = new();
     private readonly FloatingControlController _floating;
+    private readonly FloatingBubbleController _bubble;
     private readonly RecordingBoundaryWindow _boundary = new();
     private readonly TrayManager _tray;
     private readonly string _settingsPath;
@@ -49,6 +50,7 @@ public partial class MainWindow : Window
     private bool _isStarting;
     private bool _allowRealExit;
     private string _lastTimerText = "00:00";
+    private long _lastElapsedSeconds;
 
     private static readonly Geometry SpeakerOnGeo = Geometry.Parse(
         "M4,9 L8,9 L13,5 L13,19 L8,15 L4,15 Z M16.5,8.5 C18,10 18,14 16.5,15.5 M19,6 C21.5,9 21.5,15 19,18");
@@ -77,7 +79,19 @@ public partial class MainWindow : Window
         StartupManager.SetEnabled(_settings.RunAtStartup);
 
         _floating = new FloatingControlController(
-            onToolsVisibilityChanged: open => Dispatcher.Invoke(() => UpdateDrawCardVisual(open)));
+            onToolsVisibilityChanged: open => Dispatcher.Invoke(() =>
+            {
+                UpdateDrawCardVisual(open);
+                _bubble?.NotifyToolsVisibilityChanged();
+            }));
+
+        _bubble = new FloatingBubbleController(
+            onToggleRecord: () => Dispatcher.BeginInvoke(() => RecBtn_Click(this, new RoutedEventArgs())),
+            onFullScreenshot: () => Dispatcher.BeginInvoke(CaptureCleanScreenshot),
+            onRegionScreenshot: () => Dispatcher.BeginInvoke(CaptureRegionScreenshot),
+            onOpenApp: () => Dispatcher.BeginInvoke(RestoreFromTray),
+            onToggleDrawTools: () => Dispatcher.BeginInvoke(() => _floating.ToggleTools()),
+            isDrawToolsOpen: () => _floating.IsToolsOpen);
 
         _tray = new TrayManager(
             onOpen: () => Dispatcher.BeginInvoke(RestoreFromTray),
@@ -86,6 +100,7 @@ public partial class MainWindow : Window
             onScreenshot: () => Dispatcher.BeginInvoke(CaptureCleanScreenshot),
             onRegionScreenshot: () => Dispatcher.BeginInvoke(CaptureRegionScreenshot),
             onToggleTools: () => Dispatcher.BeginInvoke(() => _floating.ToggleTools()),
+            onToggleBubble: () => Dispatcher.BeginInvoke(() => _bubble.ToggleBubble()),
             onOpenVideos: () => Dispatcher.BeginInvoke(() => OpenFolder_Click(this, new RoutedEventArgs())),
             onOpenShots: () => Dispatcher.BeginInvoke(() => OpenShotsFolder_Click(this, new RoutedEventArgs())),
             onToggleStartup: () => Dispatcher.BeginInvoke(ToggleStartupInternal),
@@ -100,10 +115,12 @@ public partial class MainWindow : Window
                     ? elapsed.ToString(@"h\:mm\:ss")
                     : elapsed.ToString(@"mm\:ss");
                 _lastTimerText = ts;
+                _lastElapsedSeconds = (long)elapsed.TotalSeconds;
                 TimerText.Text = ts;
                 TimerText.Foreground = (Brush)new BrushConverter().ConvertFromString(_engine.IsPaused ? "#F59E0B" : "#0EA5E9")!;
                 Title = _engine.IsPaused ? $"SR Master · PAUSED {ts}" : $"SR Master · REC {ts}";
                 _tray.UpdateState(_engine.IsRecording, _engine.IsPaused, _settings.RunAtStartup, ts);
+                _bubble.UpdateState(_engine.IsRecording, _engine.IsPaused, _lastElapsedSeconds);
             });
         };
         _engine.StatusChanged += status =>
@@ -115,10 +132,12 @@ public partial class MainWindow : Window
                 {
                     _boundary.HideBoundary();
                     _lastTimerText = "00:00";
+                    _lastElapsedSeconds = 0;
                     Title = status == "Saved" ? "SR Master · Saved" : status.StartsWith("Error:") ? $"SR Master · {status}" : "SR Master";
                 }
                 UpdateRecordingUi();
                 _tray.UpdateState(_engine.IsRecording, _engine.IsPaused, _settings.RunAtStartup, _lastTimerText);
+                _bubble.UpdateState(_engine.IsRecording, _engine.IsPaused, _lastElapsedSeconds);
             });
         };
 
@@ -134,8 +153,12 @@ public partial class MainWindow : Window
 
         Loaded += (_, _) =>
         {
-            if (!_startedInTray && _settings.AutoShowTools)
-                _floating.OpenTools();
+            if (!_startedInTray)
+            {
+                _bubble.ShowBubble();
+                if (_settings.AutoShowTools)
+                    _floating.OpenTools();
+            }
         };
 
         Closing += (_, e) =>
@@ -148,6 +171,7 @@ public partial class MainWindow : Window
             }
             _tray.Dispose();
             _boundary.Close();
+            _bubble.Dispose();
             _floating.Dispose();
             _engine.Dispose();
         };
@@ -367,6 +391,11 @@ public partial class MainWindow : Window
         _floating.ToggleTools();
     }
 
+    private void ToggleFloatingBubble_Click(object sender, RoutedEventArgs e)
+    {
+        _bubble.ToggleBubble();
+    }
+
     private void UpdateDrawCardVisual(bool open)
     {
         DrawCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(open ? "#0EA5E9" : "#44FFFFFF")!;
@@ -571,6 +600,7 @@ public partial class MainWindow : Window
         PauseIcon.Stroke = paused ? (Brush)new BrushConverter().ConvertFromString("#F59E0B")! : (Brush)new BrushConverter().ConvertFromString("#F5F5F7")!;
         PauseBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(paused ? "#F59E0B" : "#44FFFFFF")!;
         PauseBtn.ToolTip = paused ? "Resume Recording" : "Pause Recording";
+        _bubble.UpdateState(rec, paused, rec ? _lastElapsedSeconds : 0);
     }
 
     // ================ SCREENSHOT & FOLDERS ================

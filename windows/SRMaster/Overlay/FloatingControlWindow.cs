@@ -35,8 +35,8 @@ public sealed class FloatingControlController : IDisposable
         }
     }
 
-    private const double ToolbarWidthDiu = 64.0;
-    private const double AutoHideTrackWidthDiu = 52.0;
+    private const double ToolbarWidthDiu = 48.0; // Exact 0.5 inch at 96 DPI
+    private const double AutoHideTrackWidthDiu = 38.0;
     private const double AutoHideSeconds = 10.0;
 
     private static readonly Color GlassToolbarBg = Color.FromArgb(0x55, 0x16, 0x17, 0x1C);
@@ -403,11 +403,11 @@ public sealed class FloatingControlController : IDisposable
         var outer = new Border
         {
             Width = ToolbarWidthDiu,
-            CornerRadius = new CornerRadius(11),
+            CornerRadius = new CornerRadius(10),
             Background = new SolidColorBrush(GlassToolbarBg),
             BorderBrush = new SolidColorBrush(GlassBorder),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(3, 4, 3, 5)
+            Padding = new Thickness(2, 3, 2, 4)
         };
 
         var col = new StackPanel
@@ -419,17 +419,17 @@ public sealed class FloatingControlController : IDisposable
         // 0. Top drag grip pill (move toolbar anywhere on screen; double-click to dock right)
         var grip = new Border
         {
-            Width = 56,
-            Height = 14,
+            Width = 42,
+            Height = 12,
             Background = Brushes.Transparent,
             Cursor = Cursors.SizeAll,
             ToolTip = "Drag toolbar (Double-click to dock right)",
-            Margin = new Thickness(0, 0, 0, 2),
+            Margin = new Thickness(0, 0, 0, 1),
             Child = new Border
             {
-                Width = 26,
-                Height = 4,
-                CornerRadius = new CornerRadius(2),
+                Width = 22,
+                Height = 3.5,
+                CornerRadius = new CornerRadius(1.75),
                 Background = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -473,30 +473,30 @@ public sealed class FloatingControlController : IDisposable
         col.Children.Add(grip);
 
         // 1. Close (×)
-        col.Children.Add(MakeIconBtn("Close Toolbar", "M6,6 L18,18 M18,6 L6,18", CloseTools, 12, width: 56, height: 24));
+        col.Children.Add(MakeIconBtn("Close Toolbar", "M6,6 L18,18 M18,6 L6,18", CloseTools, 10.5, width: 42, height: 20));
 
-        col.Children.Add(MakeDivider(46));
+        col.Children.Add(MakeDivider(36));
 
         // 2. Exact Android 4-pair 2-column tool grid (8 tools)
         _toolButtons.Clear();
 
         var row1 = MakeToolRow();
-        AddToolButton(row1, OverlayTool.Pointer, "Pointer (Pass-through)", "M5,3 L19,11 L12,13 L9,20 Z", fill: true, iconSize: 13);
-        AddToolButton(row1, OverlayTool.Pen, "Pen (Own color & thickness)", "M4,20 L8,19 L19,8 L16,5 L5,16 Z M13.5,7.5 L16.5,10.5", iconSize: 13);
+        AddToolButton(row1, OverlayTool.Pointer, "Pointer (Pass-through)", "M5,3 L19,11 L12,13 L9,20 Z", fill: true, iconSize: 11);
+        AddToolButton(row1, OverlayTool.Pen, "Pen (Own color & thickness)", "M4,20 L8,19 L19,8 L16,5 L5,16 Z M13.5,7.5 L16.5,10.5", iconSize: 11);
         col.Children.Add(row1);
 
         var row2 = MakeToolRow();
-        AddTextToolButton(row2, OverlayTool.Highlight, "Highlighter (Own color & thickness)", "HL", fontSize: 10);
-        AddToolButton(row2, OverlayTool.Rect, "Rectangle (Shift=Square, own style)", "M5,5 L19,5 L19,19 L5,19 Z", iconSize: 12.5);
+        AddTextToolButton(row2, OverlayTool.Highlight, "Highlighter (Own color & thickness)", "HL", fontSize: 8.5);
+        AddToolButton(row2, OverlayTool.Rect, "Rectangle (Shift=Square, own style)", "M5,5 L19,5 L19,19 L5,19 Z", iconSize: 10.5);
         col.Children.Add(row2);
 
         var row3 = MakeToolRow();
-        AddToolButton(row3, OverlayTool.Circle, "Circle (Shift=Circle, own style)", "M12,4 A8,8 0 1,1 11.99,4 Z", iconSize: 12.5);
-        AddToolButton(row3, OverlayTool.Arrow, "Arrow (Shift=45°, own style)", "M5,19 L19,5 M11,5 L19,5 L19,13", iconSize: 13);
+        AddToolButton(row3, OverlayTool.Circle, "Circle (Shift=Circle, own style)", "M12,4 A8,8 0 1,1 11.99,4 Z", iconSize: 10.5);
+        AddToolButton(row3, OverlayTool.Arrow, "Arrow (Shift=45°, own style)", "M5,19 L19,5 M11,5 L19,5 L19,13", iconSize: 11);
         col.Children.Add(row3);
 
         var row4 = MakeToolRow();
-        AddToolButton(row4, OverlayTool.Line, "Line (Shift=45°, own style)", "M5,19 L19,5", iconSize: 12.5);
+        AddToolButton(row4, OverlayTool.Line, "Line (Shift=45°, own style)", "M5,19 L19,5", iconSize: 10.5);
         AddStepToolButton(row4, OverlayTool.Step, "Step Badge 1-2-3 (own color & size)");
         col.Children.Add(row4);
 
@@ -507,11 +507,11 @@ public sealed class FloatingControlController : IDisposable
             _annotationWindow?.ToggleWhiteboard();
             UpdateToolButtonHighlights();
             TouchActivity();
-        }, 14, width: 56, height: 26);
+        }, 12, width: 42, height: 22);
         _boardButton.Margin = new Thickness(0, 1, 0, 1);
         col.Children.Add(_boardButton);
 
-        col.Children.Add(MakeDivider(46));
+        col.Children.Add(MakeDivider(36));
 
         // 4. Individual Command Color Control ("swatch + CLR" glass pill)
         var colorContent = new StackPanel
@@ -522,19 +522,19 @@ public sealed class FloatingControlController : IDisposable
         };
         _colorSwatchInner = new Border
         {
-            Width = 12,
-            Height = 12,
-            CornerRadius = new CornerRadius(3),
+            Width = 10,
+            Height = 10,
+            CornerRadius = new CornerRadius(2.5),
             Background = new SolidColorBrush(ActiveStyle.Color),
             BorderBrush = Brushes.White,
             BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 4, 0),
+            Margin = new Thickness(0, 0, 3, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         var colorTag = new TextBlock
         {
             Text = "CLR",
-            FontSize = 9,
+            FontSize = 7.5,
             FontFamily = new FontFamily("Consolas"),
             FontWeight = FontWeights.Bold,
             Foreground = new SolidColorBrush(InkLight),
@@ -545,13 +545,13 @@ public sealed class FloatingControlController : IDisposable
 
         _colorButton = new Button
         {
-            Width = 56,
-            Height = 28,
+            Width = 42,
+            Height = 24,
             Margin = new Thickness(0, 0, 0, 2),
             Cursor = Cursors.Hand,
             ToolTip = "Pen Color",
             Content = colorContent,
-            Template = BuildFlatBtnTemplate(GlassPillBg, GlassPillHover, GlassPillPress, 6)
+            Template = BuildFlatBtnTemplate(GlassPillBg, GlassPillHover, GlassPillPress, 5)
         };
         _colorButton.Click += (_, _) =>
         {
@@ -571,19 +571,19 @@ public sealed class FloatingControlController : IDisposable
         {
             Orientation = Orientation.Vertical,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 4, 0)
+            Margin = new Thickness(0, 0, 3, 0)
         };
-        double[] barHeights = { 2, 3, 4 };
+        double[] barHeights = { 1.6, 2.4, 3.2 };
         for (int i = 0; i < 3; i++)
         {
             var bar = new Rectangle
             {
-                Width = 12,
+                Width = 10,
                 Height = barHeights[i],
-                RadiusX = 1.5,
-                RadiusY = 1.5,
+                RadiusX = 1.2,
+                RadiusY = 1.2,
                 Fill = new SolidColorBrush(InkLight),
-                Margin = new Thickness(0, 1, 0, 1)
+                Margin = new Thickness(0, 0.8, 0, 0.8)
             };
             _thicknessBarGlyphs[i] = bar;
             barsPanel.Children.Add(bar);
@@ -591,7 +591,7 @@ public sealed class FloatingControlController : IDisposable
         _thicknessMiniLabel = new TextBlock
         {
             Text = "4",
-            FontSize = 9.5,
+            FontSize = 8.5,
             FontFamily = new FontFamily("Consolas"),
             FontWeight = FontWeights.Bold,
             Foreground = new SolidColorBrush(ActiveBlue),
@@ -602,12 +602,12 @@ public sealed class FloatingControlController : IDisposable
 
         _thicknessButton = new Button
         {
-            Width = 56,
-            Height = 28,
+            Width = 42,
+            Height = 24,
             Margin = new Thickness(0, 0, 0, 2),
             Cursor = Cursors.Hand,
             Content = thickContent,
-            Template = BuildFlatBtnTemplate(GlassPillBg, GlassPillHover, GlassPillPress, 6)
+            Template = BuildFlatBtnTemplate(GlassPillBg, GlassPillHover, GlassPillPress, 5)
         };
         _thicknessButton.Click += (_, _) =>
         {
@@ -616,7 +616,7 @@ public sealed class FloatingControlController : IDisposable
         };
         col.Children.Add(_thicknessButton);
 
-        col.Children.Add(MakeDivider(46));
+        col.Children.Add(MakeDivider(36));
 
         // 6. Centered Undo directly above Delete (Eraser removed to match Android)
         _undoButton = MakeIconBtn("Undo Last Drawing", "M9,14 L4,9 L9,4 M4,9 L15,9 C18,9 20,11 20,14 C20,17 18,19 15,19", () =>
@@ -624,7 +624,7 @@ public sealed class FloatingControlController : IDisposable
             HidePopups();
             _annotationWindow?.Undo();
             TouchActivity();
-        }, 14, width: 56, height: 28);
+        }, 12, width: 42, height: 24);
         col.Children.Add(_undoButton);
 
         _clearButton = MakeIconBtn("Clear All Markings", "M4,7 L20,7 M9,7 L9,4 L15,4 L15,7 M6,7 L7,20 L17,20 L18,7", () =>
@@ -632,15 +632,15 @@ public sealed class FloatingControlController : IDisposable
             HidePopups();
             _annotationWindow?.ClearAll();
             TouchActivity();
-        }, 13.5, width: 56, height: 24);
+        }, 11.5, width: 42, height: 22);
         col.Children.Add(_clearButton);
 
         // 7. Tappable 10s auto-hide timeline bar (click to toggle Auto-Hide ON/OFF)
         var track = new Border
         {
             Width = AutoHideTrackWidthDiu,
-            Height = 4,
-            CornerRadius = new CornerRadius(2),
+            Height = 3.5,
+            CornerRadius = new CornerRadius(1.75),
             Background = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
@@ -648,8 +648,8 @@ public sealed class FloatingControlController : IDisposable
         _autoHideProgressFill = new Border
         {
             Width = AutoHideTrackWidthDiu,
-            Height = 4,
-            CornerRadius = new CornerRadius(2),
+            Height = 3.5,
+            CornerRadius = new CornerRadius(1.75),
             Background = new SolidColorBrush(_autoHideEnabled ? ActiveBlue : AutoHideOffAmber),
             HorizontalAlignment = HorizontalAlignment.Left
         };
@@ -657,9 +657,9 @@ public sealed class FloatingControlController : IDisposable
 
         _autoHideHitArea = new Border
         {
-            Width = 56,
-            Height = 18,
-            Margin = new Thickness(0, 2, 0, 0),
+            Width = 42,
+            Height = 14,
+            Margin = new Thickness(0, 1, 0, 0),
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
             Child = track
@@ -824,12 +824,12 @@ public sealed class FloatingControlController : IDisposable
         Margin = new Thickness(0, 0, 0, 2)
     };
 
-    private static Border MakeDivider(double width = 46) => new()
+    private static Border MakeDivider(double width = 36) => new()
     {
         Height = 1,
         Width = width,
         Background = new SolidColorBrush(Color.FromRgb(0x32, 0x34, 0x3D)),
-        Margin = new Thickness(0, 3, 0, 3)
+        Margin = new Thickness(0, 2, 0, 2)
     };
 
     private void PositionToolbarRightCenter()
@@ -850,15 +850,15 @@ public sealed class FloatingControlController : IDisposable
         _toolbarWindow.Top = Math.Clamp(_toolbarWindow.Top, area.Top + 2, Math.Max(area.Top + 2, area.Bottom - h - 2));
     }
 
-    private void AddToolButton(StackPanel parent, OverlayTool tool, string tooltip, string pathData, bool fill = false, double iconSize = 13)
+    private void AddToolButton(StackPanel parent, OverlayTool tool, string tooltip, string pathData, bool fill = false, double iconSize = 11)
     {
-        var btn = MakeIconBtn(tooltip, pathData, () => SelectTool(tool), iconSize, fill, width: 27, height: 29);
-        btn.Margin = new Thickness(1, 0, 1, 0);
+        var btn = MakeIconBtn(tooltip, pathData, () => SelectTool(tool), iconSize, fill, width: 20, height: 23);
+        btn.Margin = new Thickness(0.5, 0, 0.5, 0);
         _toolButtons[tool] = btn;
         parent.Children.Add(btn);
     }
 
-    private void AddTextToolButton(StackPanel parent, OverlayTool tool, string tooltip, string glyph, double fontSize = 10)
+    private void AddTextToolButton(StackPanel parent, OverlayTool tool, string tooltip, string glyph, double fontSize = 8.5)
     {
         var tb = new TextBlock
         {
@@ -871,13 +871,13 @@ public sealed class FloatingControlController : IDisposable
         };
         var btn = new Button
         {
-            Width = 27,
-            Height = 29,
-            Margin = new Thickness(1, 0, 1, 0),
+            Width = 20,
+            Height = 23,
+            Margin = new Thickness(0.5, 0, 0.5, 0),
             Cursor = Cursors.Hand,
             ToolTip = tooltip,
             Content = tb,
-            Template = BuildFlatBtnTemplate(Colors.Transparent, GlassPillBg, GlassPillHover, 7)
+            Template = BuildFlatBtnTemplate(Colors.Transparent, GlassPillBg, GlassPillHover, 5)
         };
         btn.Click += (_, _) => SelectTool(tool);
         _toolButtons[tool] = btn;
@@ -886,16 +886,16 @@ public sealed class FloatingControlController : IDisposable
 
     private void AddStepToolButton(StackPanel parent, OverlayTool tool, string tooltip)
     {
-        var grid = new Grid { Width = 15, Height = 15 };
+        var grid = new Grid { Width = 13, Height = 13 };
         grid.Children.Add(new Ellipse
         {
             Stroke = new SolidColorBrush(InkLight),
-            StrokeThickness = 1.4
+            StrokeThickness = 1.3
         });
         grid.Children.Add(new TextBlock
         {
             Text = "1",
-            FontSize = 8.5,
+            FontSize = 7.5,
             FontWeight = FontWeights.Bold,
             Foreground = new SolidColorBrush(InkLight),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -903,20 +903,20 @@ public sealed class FloatingControlController : IDisposable
         });
         var btn = new Button
         {
-            Width = 27,
-            Height = 29,
-            Margin = new Thickness(1, 0, 1, 0),
+            Width = 20,
+            Height = 23,
+            Margin = new Thickness(0.5, 0, 0.5, 0),
             Cursor = Cursors.Hand,
             ToolTip = tooltip,
             Content = grid,
-            Template = BuildFlatBtnTemplate(Colors.Transparent, GlassPillBg, GlassPillHover, 7)
+            Template = BuildFlatBtnTemplate(Colors.Transparent, GlassPillBg, GlassPillHover, 5)
         };
         btn.Click += (_, _) => SelectTool(tool);
         _toolButtons[tool] = btn;
         parent.Children.Add(btn);
     }
 
-    private static Button MakeIconBtn(string tooltip, string pathData, Action onClick, double iconSize, bool fill = false, double width = 27, double height = 29)
+    private static Button MakeIconBtn(string tooltip, string pathData, Action onClick, double iconSize, bool fill = false, double width = 20, double height = 23)
     {
         var path = new Path
         {
