@@ -12,10 +12,10 @@ using System.Windows.Threading;
 namespace SRMaster.Overlay;
 
 /// <summary>
-/// Manages the Windows slim movable transparent glass drawing toolbar matched 1:1 to Android:
-/// - Width 64 DIU, auto-fit Height (zero empty top/bottom padding), draggable by the top grip pill.
+/// Manages the Windows slim movable solid dark drawing toolbar:
+/// - Width 48 DIU (0.5 inch at 96 DPI), auto-fit Height (zero empty top/bottom padding), draggable by the top grip pill.
 /// - Exact 4 tool pairs (Pointer, Pen, HL, Rect, Circle, Arrow, Line, Step Badge) + full-width Blackboard.
-/// - Independent per-tool Color ("CLR" pill) and Line Thickness (3 graduated bars + live px readout) glass popups.
+/// - Independent per-tool Color ("CLR" pill) and Line Thickness (3 graduated bars + live px readout) dark popups.
 /// - Eraser removed; centered full-width Undo directly above Delete/Clear All.
 /// - Tappable 10s auto-hide timeline bar (blue = ON, amber = OFF) that collapses the toolbar while keeping markings visible.
 ///
@@ -39,12 +39,12 @@ public sealed class FloatingControlController : IDisposable
     private const double AutoHideTrackWidthDiu = 38.0;
     private const double AutoHideSeconds = 10.0;
 
-    private static readonly Color GlassToolbarBg = Color.FromArgb(0x55, 0x16, 0x17, 0x1C);
-    private static readonly Color GlassPopupBg = Color.FromArgb(0x66, 0x16, 0x17, 0x1C);
-    private static readonly Color GlassPillBg = Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF);
-    private static readonly Color GlassPillHover = Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF);
-    private static readonly Color GlassPillPress = Color.FromArgb(0x58, 0xFF, 0xFF, 0xFF);
-    private static readonly Color GlassBorder = Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF);
+    private static readonly Color GlassToolbarBg = Color.FromRgb(0x19, 0x1A, 0x1E);
+    private static readonly Color GlassPopupBg = Color.FromRgb(0x1C, 0x1D, 0x22);
+    private static readonly Color GlassPillBg = Color.FromRgb(0x26, 0x28, 0x30);
+    private static readonly Color GlassPillHover = Color.FromRgb(0x34, 0x37, 0x42);
+    private static readonly Color GlassPillPress = Color.FromRgb(0x3F, 0x43, 0x50);
+    private static readonly Color GlassBorder = Color.FromRgb(0x38, 0x3A, 0x44);
     private static readonly Color ActiveBlue = Color.FromRgb(0x0E, 0xA5, 0xE9);
     private static readonly Color AutoHideOffAmber = Color.FromRgb(0xF5, 0x9E, 0x0B);
     private static readonly Color InkLight = Color.FromRgb(0xE4, 0xE4, 0xE7);
@@ -629,7 +629,7 @@ public sealed class FloatingControlController : IDisposable
             Width = AutoHideTrackWidthDiu,
             Height = 3.5,
             CornerRadius = new CornerRadius(1.75),
-            Background = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x30, 0x38)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };

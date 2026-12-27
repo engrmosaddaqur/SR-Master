@@ -398,7 +398,7 @@ public partial class MainWindow : Window
 
     private void UpdateDrawCardVisual(bool open)
     {
-        DrawCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(open ? "#0EA5E9" : "#44FFFFFF")!;
+        DrawCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(open ? "#0EA5E9" : "#383A44")!;
         DrawIcon.Stroke = (Brush)new BrushConverter().ConvertFromString(open ? "#0EA5E9" : "#F5F5F7")!;
     }
 
@@ -407,7 +407,7 @@ public partial class MainWindow : Window
         var activeBrush = (Brush)new BrushConverter().ConvertFromString("#F5F5F7")!;
         var mutedBrush = (Brush)new BrushConverter().ConvertFromString("#8E8E93")!;
         var accentBorder = (Brush)new BrushConverter().ConvertFromString("#0EA5E9")!;
-        var idleBorder = (Brush)new BrushConverter().ConvertFromString("#44FFFFFF")!;
+        var idleBorder = (Brush)new BrushConverter().ConvertFromString("#383A44")!;
 
         Topmost = _settings.AlwaysOnTop;
         PinIcon.Stroke = _settings.AlwaysOnTop ? accentBorder : (Brush)new BrushConverter().ConvertFromString("#A1A1AA")!;
@@ -449,8 +449,8 @@ public partial class MainWindow : Window
     private static void ApplyChip(Button btn, bool active, string label)
     {
         btn.Content = label;
-        btn.Background = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : "#28FFFFFF")!;
-        btn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : "#44FFFFFF")!;
+        btn.Background = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : "#24262C")!;
+        btn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : "#383A44")!;
         btn.Foreground = active ? Brushes.White : (Brush)new BrushConverter().ConvertFromString("#F5F5F7")!;
     }
 
@@ -598,7 +598,7 @@ public partial class MainWindow : Window
         PauseIcon.Data = paused ? PlayGeo : PauseGeo;
         PauseIcon.Fill = paused ? (Brush)new BrushConverter().ConvertFromString("#F59E0B")! : Brushes.Transparent;
         PauseIcon.Stroke = paused ? (Brush)new BrushConverter().ConvertFromString("#F59E0B")! : (Brush)new BrushConverter().ConvertFromString("#F5F5F7")!;
-        PauseBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(paused ? "#F59E0B" : "#44FFFFFF")!;
+        PauseBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(paused ? "#F59E0B" : "#383A44")!;
         PauseBtn.ToolTip = paused ? "Resume Recording" : "Pause Recording";
         _bubble.UpdateState(rec, paused, rec ? _lastElapsedSeconds : 0);
     }
@@ -839,7 +839,7 @@ public partial class MainWindow : Window
         {
             var row = new Border
             {
-                Background = (Brush)new BrushConverter().ConvertFromString("#28FFFFFF")!,
+                Background = (Brush)new BrushConverter().ConvertFromString("#24262C")!,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(0, 2, 0, 2)

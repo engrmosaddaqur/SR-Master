@@ -12,11 +12,11 @@ using System.Windows.Threading;
 namespace SRMaster.Overlay;
 
 /// <summary>
-/// Android-style transparent glass floating HUD bubble for Windows:
-/// - 32x32 DIU translucent circle with outer glow ring, 4 cardinal dial ticks, sweeping progress arc,
+/// Android-style solid dark floating HUD bubble for Windows:
+/// - 32x32 DIU dark circle with outer glow ring, 4 cardinal dial ticks, sweeping progress arc,
 ///   and live REC / timer / paused indicator.
 /// - Draggable anywhere on screen with snap-to-edge on release.
-/// - 10s idle auto-fade to 20% opacity (80% reduced visibility); wakes on hover or click.
+/// - Keeps a dark solid appearance at idle (slight dim to 85% opacity); wakes to 100% on hover or click.
 /// - Double-click: instantly hides bubble, takes clean full screenshot &amp; copies to clipboard, restores after 1s.
 /// - Single-click: blooms a 180-degree semicircular 5-icon radial menu with smooth springy open/collapse animations:
 ///   1. Record / Stop  2. Screenshot (Full / Select Manual card)  3. Open App  4. Draw Tools  5. Hide Bubble.
@@ -26,15 +26,15 @@ public sealed class FloatingBubbleController : IDisposable
 {
     private const double BubbleSizeDiu = 32.0;
     private const double IdleFadeSeconds = 10.0;
-    private const double IdleOpacity = 0.20;
+    private const double IdleOpacity = 0.85;
     private const double RadialRadiusDiu = 64.0;
     private const double RadialBtnSizeDiu = 38.0;
     private const double RadialPadDiu = 8.0;
 
-    private static readonly Color GlassBodyColor = Color.FromArgb(0x36, 0x0E, 0x11, 0x17);
-    private static readonly Color GlassRimColor = Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF);
-    private static readonly Color GlassMenuFill = Color.FromArgb(0x73, 0x10, 0x13, 0x1A);
-    private static readonly Color GlassCardFill = Color.FromArgb(0x88, 0x10, 0x13, 0x1A);
+    private static readonly Color GlassBodyColor = Color.FromRgb(0x0E, 0x11, 0x17);
+    private static readonly Color GlassRimColor = Color.FromRgb(0x3A, 0x3F, 0x4B);
+    private static readonly Color GlassMenuFill = Color.FromRgb(0x16, 0x18, 0x1F);
+    private static readonly Color GlassCardFill = Color.FromRgb(0x18, 0x1A, 0x22);
     private static readonly Color AccentBlue = Color.FromRgb(0x0E, 0xA5, 0xE9);
     private static readonly Color AccentSky = Color.FromRgb(0x38, 0xBD, 0xF8);
     private static readonly Color AccentTeal = Color.FromRgb(0x00, 0xC9, 0xA7);
@@ -477,7 +477,7 @@ public sealed class FloatingBubbleController : IDisposable
                 "Open SR Master",
                 "M4,11 L12,4 L20,11 M6,10 L6,20 L18,20 L18,10",
                 Color.FromRgb(0xF5, 0xF5, 0xF7),
-                Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF),
+                Color.FromRgb(0x4A, 0x4E, 0x5A),
                 GlassMenuFill,
                 FillGlyph: false,
                 () =>
@@ -489,8 +489,8 @@ public sealed class FloatingBubbleController : IDisposable
                 toolsOn ? "Hide Draw Tools" : "Draw Tools",
                 "M4,20 L8,19 L19,8 L16,5 L5,16 Z M13.5,7.5 L16.5,10.5",
                 toolsOn ? AccentBlue : AccentTeal,
-                toolsOn ? Color.FromArgb(0xCC, 0x0E, 0xA5, 0xE9) : Color.FromArgb(0x88, 0x00, 0xC9, 0xA7),
-                toolsOn ? Color.FromArgb(0x88, 0x1D, 0x2E, 0x3B) : GlassMenuFill,
+                toolsOn ? Color.FromRgb(0x0E, 0xA5, 0xE9) : Color.FromRgb(0x00, 0xC9, 0xA7),
+                toolsOn ? Color.FromRgb(0x1D, 0x2E, 0x3B) : GlassMenuFill,
                 FillGlyph: false,
                 () =>
                 {
@@ -501,7 +501,7 @@ public sealed class FloatingBubbleController : IDisposable
                 "Hide Bubble",
                 "M6,6 L18,18 M18,6 L6,18",
                 Color.FromRgb(0xD4, 0xD4, 0xD8),
-                Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF),
+                Color.FromRgb(0x4A, 0x4E, 0x5A),
                 GlassMenuFill,
                 FillGlyph: false,
                 HideBubble)
@@ -739,7 +739,7 @@ public sealed class FloatingBubbleController : IDisposable
         {
             CornerRadius = new CornerRadius(12),
             Background = new SolidColorBrush(GlassCardFill),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x38, 0xBD, 0xF8)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(7),
             Opacity = 0.0,
@@ -817,14 +817,14 @@ public sealed class FloatingBubbleController : IDisposable
         var border = new Border
         {
             CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(Color.FromRgb(0x26, 0x28, 0x30)),
             Padding = new Thickness(10, 7, 10, 7),
             Margin = new Thickness(0, 0, 0, 3),
             Cursor = Cursors.Hand,
             Child = row
         };
-        border.MouseEnter += (_, _) => border.Background = new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
-        border.MouseLeave += (_, _) => border.Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        border.MouseEnter += (_, _) => border.Background = new SolidColorBrush(Color.FromRgb(0x34, 0x37, 0x42));
+        border.MouseLeave += (_, _) => border.Background = new SolidColorBrush(Color.FromRgb(0x26, 0x28, 0x30));
         border.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
@@ -881,7 +881,7 @@ public sealed class FloatingBubbleController : IDisposable
                 _isRec && !_isPaused ? 1.5 + 0.6 * wave : 1.2);
             dc.DrawEllipse(null, glowPen, center, outerR, outerR);
 
-            // 2. Transparent glass body + delicate white rim
+            // 2. Solid dark body + subtle slate rim
             dc.DrawEllipse(new SolidColorBrush(GlassBodyColor), null, center, bodyR, bodyR);
             dc.DrawEllipse(null, new Pen(new SolidColorBrush(GlassRimColor), 0.8), center, bodyR - 0.6, bodyR - 0.6);
 
