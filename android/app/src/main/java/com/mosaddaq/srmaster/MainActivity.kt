@@ -784,7 +784,7 @@ class MainActivity : AppCompatActivity() {
         val lastUriStr = RecordingState.lastShotUri
         if (!lastUriStr.isNullOrEmpty() && lastUriStr != dismissedShotUri) {
             shotPreviewBar?.visibility = View.VISIBLE
-            shotPreviewLabel?.text = RecordingState.lastSavedName.ifBlank { "Screenshot saved" }
+            shotPreviewLabel?.text = RecordingState.lastSavedName?.takeIf { it.isNotBlank() } ?: "Screenshot saved"
             try {
                 val bmp = contentResolver.openInputStream(Uri.parse(lastUriStr))?.use {
                     val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
