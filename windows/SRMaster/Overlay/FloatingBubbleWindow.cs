@@ -26,15 +26,15 @@ public sealed class FloatingBubbleController : IDisposable
 {
     private const double BubbleSizeDiu = 32.0;
     private const double IdleFadeSeconds = 10.0;
-    private const double IdleOpacity = 0.85;
+    private static double IdleOpacity = 0.85;
     private const double RadialRadiusDiu = 64.0;
     private const double RadialBtnSizeDiu = 38.0;
     private const double RadialPadDiu = 8.0;
 
-    private static readonly Color GlassBodyColor = Color.FromRgb(0x0E, 0x11, 0x17);
-    private static readonly Color GlassRimColor = Color.FromRgb(0x3A, 0x3F, 0x4B);
-    private static readonly Color GlassMenuFill = Color.FromRgb(0x16, 0x18, 0x1F);
-    private static readonly Color GlassCardFill = Color.FromRgb(0x18, 0x1A, 0x22);
+    private static Color GlassBodyColor = Color.FromRgb(0x0E, 0x11, 0x17);
+    private static Color GlassRimColor = Color.FromRgb(0x3A, 0x3F, 0x4B);
+    private static Color GlassMenuFill = Color.FromRgb(0x16, 0x18, 0x1F);
+    private static Color GlassCardFill = Color.FromRgb(0x18, 0x1A, 0x22);
     private static readonly Color AccentBlue = Color.FromRgb(0x0E, 0xA5, 0xE9);
     private static readonly Color AccentSky = Color.FromRgb(0x38, 0xBD, 0xF8);
     private static readonly Color AccentTeal = Color.FromRgb(0x00, 0xC9, 0xA7);
@@ -101,6 +101,27 @@ public sealed class FloatingBubbleController : IDisposable
     private bool _screenshotPending;
 
     public bool IsVisible => _isBubbleVisible;
+
+    public void ApplyTheme(bool transparentGlass)
+    {
+        if (transparentGlass)
+        {
+            IdleOpacity = 0.30;
+            GlassBodyColor = Color.FromArgb(0x48, 0x0E, 0x11, 0x17);
+            GlassRimColor = Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF);
+            GlassMenuFill = Color.FromArgb(0x88, 0x10, 0x13, 0x1A);
+            GlassCardFill = Color.FromArgb(0x99, 0x10, 0x13, 0x1A);
+        }
+        else
+        {
+            IdleOpacity = 0.85;
+            GlassBodyColor = Color.FromRgb(0x0E, 0x11, 0x17);
+            GlassRimColor = Color.FromRgb(0x3A, 0x3F, 0x4B);
+            GlassMenuFill = Color.FromRgb(0x16, 0x18, 0x1F);
+            GlassCardFill = Color.FromRgb(0x18, 0x1A, 0x22);
+        }
+        _hudCanvas?.InvalidateVisual();
+    }
 
     public FloatingBubbleController(
         Action onToggleRecord,

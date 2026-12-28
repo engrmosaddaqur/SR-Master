@@ -34,6 +34,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.mosaddaq.srmaster.MainActivity
 import com.mosaddaq.srmaster.overlay.FloatingOverlayService
+import android.os.StatFs
+import com.mosaddaq.srmaster.util.AppLogger
 import java.io.File
 
 object RecordingState {
@@ -42,6 +44,7 @@ object RecordingState {
     @Volatile var elapsedSeconds: Long = 0L
     @Volatile var statusMessage: String = "Ready"
     @Volatile var lastSavedName: String? = null
+    @Volatile var lastShotUri: String? = null
     @Volatile var pendingCropPath: String? = null
     @Volatile var restoreBubbleAfterCrop: Boolean = false
 }
@@ -59,6 +62,7 @@ class ScreenRecordService : Service() {
     private var currentFileName: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var elapsedSeconds = 0L
+    private var maxDurationSeconds = 0L
 
     private val timerRunnable = object : Runnable {
         override fun run() {
@@ -66,6 +70,11 @@ class ScreenRecordService : Service() {
                 elapsedSeconds++
                 RecordingState.elapsedSeconds = elapsedSeconds
                 broadcastState()
+                if (maxDurationSeconds > 0L && elapsedSeconds >= maxDurationSeconds) {
+                    AppLogger.info(this@ScreenRecordService, "Auto-stop reached (${maxDurationSeconds}s)")
+                    stopCaptureAndSelf()
+                    return
+                }
             }
             if (isRecording) {
                 mainHandler.postDelayed(this, 1000L)
@@ -98,6 +107,11 @@ class ScreenRecordService : Service() {
         const val EXTRA_MANUAL_BOTTOM = "manual_bottom"
         const val EXTRA_SELECT_REGION = "select_region"
         const val EXTRA_RESTORE_BUBBLE = "restore_bubble"
+        const val EXTRA_INTERNAL_AUDIO = "internal_audio"
+        const val EXTRA_MIC_VOL = "mic_volume"
+        const val EXTRA_INTERNAL_VOL = "internal_volume"
+        const val EXTRA_AUTO_STOP_MIN = "auto_stop_min"
+        const val EXTRA_FILE_PREFIX = "file_prefix"
     }
 
     override fun onCreate() {
@@ -157,13 +171,30 @@ class ScreenRecordService : Service() {
             return
         }
 
+        val recordInternal = intent.getBooleanExtra(EXTRA_INTERNAL_AUDIO, false) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val micVol = intent.getFloatExtra(EXTRA_MIC_VOL, 1.0f).coerceIn(0f, 1.5f)
+        val internalVol = intent.getFloatExtra(EXTRA_INTERNAL_VOL, 1.0f).coerceIn(0f, 1.5f)
+        maxDurationSeconds = intent.getIntExtra(EXTRA_AUTO_STOP_MIN, 0).coerceAtLeast(0).toLong() * 60L
+        val rawPrefix = intent.getStringExtra(EXTRA_FILE_PREFIX)?.trim().orEmpty()
+        val safePrefix = rawPrefix.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "SR_Master" }
+
         val width = ensureEven(intent.getIntExtra(EXTRA_WIDTH, 1080))
         val height = ensureEven(intent.getIntExtra(EXTRA_HEIGHT, 1920))
         val fps = intent.getIntExtra(EXTRA_FPS, 30)
         val bitrate = intent.getIntExtra(EXTRA_BITRATE, 2_800_000)
         val regionMode = intent.getStringExtra(EXTRA_REGION_MODE) ?: "fullscreen"
 
+        if (!hasEnoughStorage()) {
+            RecordingState.statusMessage = "Low storage — free at least 120 MB"
+            AppLogger.warn(this, "Recording blocked: low storage")
+            mainHandler.post { Toast.makeText(applicationContext, "Low storage — free at least 120 MB", Toast.LENGTH_LONG).show() }
+            broadcastState()
+            stopSelf()
+            return
+        }
+
         try {
+            AppLogger.info(this, "Start capture: ${width}x${height} ${fps}fps mode=$regionMode mic=$recordMic internal=$recordInternal max=${maxDurationSeconds}s")
             val projectionMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = projectionMgr.getMediaProjection(resultCode, resultData)?.apply {
                 registerCallback(object : MediaProjection.Callback() {
@@ -171,7 +202,7 @@ class ScreenRecordService : Service() {
                 }, mainHandler)
             }
 
-            val fileName = "SR_Master_${System.currentTimeMillis()}.mp4"
+            val fileName = "${safePrefix}_${System.currentTimeMillis()}.mp4"
             currentFileName = fileName
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
@@ -192,21 +223,26 @@ class ScreenRecordService : Service() {
             }
 
             var startedManual = false
-            if (regionMode == "manual") {
+            val useCodecPipeline = regionMode == "manual" || recordInternal
+            if (useCodecPipeline) {
                 val dm = resources.displayMetrics
                 val srcW = ensureEven(dm.widthPixels.coerceAtLeast(16))
                 val srcH = ensureEven(dm.heightPixels.coerceAtLeast(16))
-                val ml = intent.getFloatExtra(EXTRA_MANUAL_LEFT, 0f).coerceIn(0f, 0.9f)
-                val mt = intent.getFloatExtra(EXTRA_MANUAL_TOP, 0f).coerceIn(0f, 0.9f)
-                val mr = intent.getFloatExtra(EXTRA_MANUAL_RIGHT, 1f).coerceIn((ml + 0.08f).coerceAtMost(1f), 1f)
-                val mb = intent.getFloatExtra(EXTRA_MANUAL_BOTTOM, 1f).coerceIn((mt + 0.08f).coerceAtMost(1f), 1f)
-                val cropLeft = (ml * srcW).toInt().coerceIn(0, srcW - 16)
-                val cropTop = (mt * srcH).toInt().coerceIn(0, srcH - 16)
-                val cropRight = (mr * srcW).toInt().coerceIn(cropLeft + 16, srcW)
-                val cropBottom = (mb * srcH).toInt().coerceIn(cropTop + 16, srcH)
-                val cropRect = Rect(cropLeft, cropTop, cropRight, cropBottom)
-                val outW = ensureEven(cropRect.width().coerceAtLeast(64))
-                val outH = ensureEven(cropRect.height().coerceAtLeast(64))
+                val cropRect = if (regionMode == "manual") {
+                    val ml = intent.getFloatExtra(EXTRA_MANUAL_LEFT, 0f).coerceIn(0f, 0.9f)
+                    val mt = intent.getFloatExtra(EXTRA_MANUAL_TOP, 0f).coerceIn(0f, 0.9f)
+                    val mr = intent.getFloatExtra(EXTRA_MANUAL_RIGHT, 1f).coerceIn((ml + 0.08f).coerceAtMost(1f), 1f)
+                    val mb = intent.getFloatExtra(EXTRA_MANUAL_BOTTOM, 1f).coerceIn((mt + 0.08f).coerceAtMost(1f), 1f)
+                    val cropLeft = (ml * srcW).toInt().coerceIn(0, srcW - 16)
+                    val cropTop = (mt * srcH).toInt().coerceIn(0, srcH - 16)
+                    val cropRight = (mr * srcW).toInt().coerceIn(cropLeft + 16, srcW)
+                    val cropBottom = (mb * srcH).toInt().coerceIn(cropTop + 16, srcH)
+                    Rect(cropLeft, cropTop, cropRight, cropBottom)
+                } else {
+                    Rect(0, 0, srcW, srcH)
+                }
+                val outW = ensureEven(if (regionMode == "manual") cropRect.width().coerceAtLeast(64) else width.coerceAtMost(srcW))
+                val outH = ensureEven(if (regionMode == "manual") cropRect.height().coerceAtLeast(64) else height.coerceAtMost(srcH))
                 val cropAreaRatio = (outW.toFloat() * outH.toFloat()) / (srcW.toFloat() * srcH.toFloat()).coerceAtLeast(1f)
                 val cropBitrate = (bitrate * cropAreaRatio.coerceIn(0.25f, 1.0f)).toInt().coerceAtLeast(800_000)
 
@@ -223,11 +259,16 @@ class ScreenRecordService : Service() {
                     fps = fps,
                     videoBitrate = cropBitrate,
                     audioBitrate = audioBitrate,
-                    recordMic = recordMic
+                    recordMic = recordMic,
+                    recordInternal = recordInternal,
+                    micVolume = micVol,
+                    internalVolume = internalVol
                 )
                 if (rec.start()) {
                     manualRecorder = rec
                     startedManual = true
+                } else {
+                    AppLogger.warn(this, "Codec pipeline failed to start; falling back to MediaRecorder")
                 }
             }
 
@@ -289,6 +330,7 @@ class ScreenRecordService : Service() {
             updateNotification(if (startedManual) "Recording selected region" else "Recording screen")
             broadcastState()
         } catch (ex: Exception) {
+            AppLogger.error(this, "Capture error", ex)
             RecordingState.statusMessage = "Capture error: ${ex.message ?: "failed"}"
             stopCaptureAndSelf()
         }
@@ -569,7 +611,9 @@ class ScreenRecordService : Service() {
                 false
             }
             RecordingState.lastSavedName = fileName
+            RecordingState.lastShotUri = uri.toString()
             RecordingState.statusMessage = if (copied) "Copied & saved $fileName" else "Saved $fileName"
+            AppLogger.info(this, "Screenshot saved: $fileName")
             mainHandler.post {
                 val msg = if (copied) "Screenshot copied to clipboard" else "Screenshot saved"
                 Toast.makeText(applicationContext, msg, Toast.LENGTH_SHORT).show()
@@ -725,6 +769,16 @@ class ScreenRecordService : Service() {
     }
 
     private fun ensureEven(v: Int): Int = if (v % 2 == 0) v.coerceAtLeast(2) else (v - 1).coerceAtLeast(2)
+
+    private fun hasEnoughStorage(minBytes: Long = 120L * 1024L * 1024L): Boolean {
+        return try {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+            val stat = StatFs((dir.parentFile ?: filesDir).absolutePath)
+            stat.availableBytes >= minBytes
+        } catch (_: Exception) {
+            true
+        }
+    }
 
     private fun buildNotification(statusText: String): Notification {
         val stopPending = PendingIntent.getService(

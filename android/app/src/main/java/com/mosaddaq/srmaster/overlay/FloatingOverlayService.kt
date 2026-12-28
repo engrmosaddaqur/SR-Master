@@ -59,6 +59,16 @@ class FloatingOverlayService : Service() {
     private var toolsBarParams: WindowManager.LayoutParams? = null
     private var colorPopupView: View? = null
     private var thicknessPopupView: View? = null
+    private var facecamManager: FloatingFacecamManager? = null
+
+    private fun isTransparentTheme(): Boolean =
+        getSharedPreferences("sr_master_prefs", MODE_PRIVATE).getBoolean("transparent_theme", true)
+
+    private fun surfaceFillHex(glass: String, solid: String): Int =
+        Color.parseColor(if (isTransparentTheme()) glass else solid)
+
+    private fun surfaceStrokeHex(glass: String, solid: String): Int =
+        Color.parseColor(if (isTransparentTheme()) glass else solid)
 
     private data class ToolStyle(var colorHex: String, var thickness: Float)
 
@@ -85,7 +95,7 @@ class FloatingOverlayService : Service() {
     private var autoFadeRunnable: Runnable? = null
     private val bubbleSizeDp = 28 // Half of the previous 56dp size
     private val bubbleIdleFadeDelayMs = 10_000L
-    private val bubbleIdleAlpha = 0.20f // 80% reduced visibility when idle
+    private val bubbleIdleAlpha: Float get() = if (isTransparentTheme()) 0.20f else 0.85f
 
     private val toolsAutoHideMs = 10_000L
     private var toolsAutoHideEnabled = true
@@ -234,6 +244,8 @@ class FloatingOverlayService : Service() {
         const val ACTION_TOGGLE_TOOLS = "com.mosaddaq.srmaster.OVERLAY_TOGGLE_TOOLS"
         const val ACTION_STOP_OVERLAY = "com.mosaddaq.srmaster.OVERLAY_STOP"
         const val ACTION_RESTORE_BUBBLE_DELAYED = "com.mosaddaq.srmaster.OVERLAY_RESTORE_DELAYED"
+        const val ACTION_TOGGLE_FACECAM = "com.mosaddaq.srmaster.OVERLAY_TOGGLE_FACECAM"
+        const val ACTION_APPLY_THEME = "com.mosaddaq.srmaster.OVERLAY_APPLY_THEME"
         const val EXTRA_REGION_MODE = "region_mode"
         const val EXTRA_RESTORE_DELAY_MS = "restore_delay_ms"
 
@@ -260,6 +272,22 @@ class FloatingOverlayService : Service() {
             context.startService(Intent(context, FloatingOverlayService::class.java).apply {
                 action = ACTION_TOGGLE_TOOLS
             })
+        }
+
+        fun toggleFacecam(context: Context) {
+            if (!Settings.canDrawOverlays(context)) return
+            context.startService(Intent(context, FloatingOverlayService::class.java).apply {
+                action = ACTION_TOGGLE_FACECAM
+            })
+        }
+
+        fun notifyThemeChanged(context: Context) {
+            if (!Settings.canDrawOverlays(context)) return
+            try {
+                context.startService(Intent(context, FloatingOverlayService::class.java).apply {
+                    action = ACTION_APPLY_THEME
+                })
+            } catch (_: Exception) {}
         }
 
         fun stopOverlay(context: Context) {
@@ -303,6 +331,19 @@ class FloatingOverlayService : Service() {
             ACTION_TOGGLE_TOOLS -> {
                 showBubble()
                 if (toolsOpen) closeTools() else openTools()
+            }
+            ACTION_TOGGLE_FACECAM -> {
+                val mgr = facecamManager ?: FloatingFacecamManager(this, wm).also { facecamManager = it }
+                if (mgr.isShowing) mgr.hide() else mgr.show()
+            }
+            ACTION_APPLY_THEME -> {
+                bubbleView?.invalidate()
+                bubbleView?.alpha = 1f
+                scheduleFade()
+                if (toolsOpen) {
+                    closeTools()
+                    openTools()
+                }
             }
             ACTION_STOP_OVERLAY -> {
                 cancelPendingRestore()
@@ -395,12 +436,12 @@ class FloatingOverlayService : Service() {
             glowPaint.strokeWidth = (if (isRecordingState && !isPausedState) 1.6f + 0.7f * pulseWave else 1.2f) * density
             canvas.drawCircle(cx, cy, outerR, glowPaint)
 
-            // 2. Transparent glass body so underlying screen remains clearly visible
-            bgPaint.color = Color.parseColor("#360E1117")
+            // 2. Theme-aware body (transparent glass or solid dark)
+            bgPaint.color = surfaceFillHex("#360E1117", "#F014161C")
             canvas.drawCircle(cx, cy, bodyR, bgPaint)
 
-            // Delicate glass rim highlight
-            ringPaint.color = Color.parseColor("#44FFFFFF")
+            // Delicate rim highlight
+            ringPaint.color = surfaceStrokeHex("#44FFFFFF", "#FF383A44")
             ringPaint.strokeWidth = 0.8f * density
             canvas.drawCircle(cx, cy, bodyR - 0.6f * density, ringPaint)
 
@@ -693,7 +734,7 @@ class FloatingOverlayService : Service() {
         val tint: Int,
         val borderColor: Int,
         val description: String,
-        val fillColor: Int = Color.parseColor("#7310131A"),
+        val fillColor: Int = surfaceFillHex("#7310131A", "#F2181A22"),
         val onClick: () -> Unit
     )
 
@@ -794,7 +835,7 @@ class FloatingOverlayService : Service() {
                 tint = if (toolsOpen) Color.parseColor("#0EA5E9") else Color.parseColor("#00C9A7"),
                 borderColor = if (toolsOpen) Color.parseColor("#CC0EA5E9") else Color.parseColor("#8800C9A7"),
                 description = "Draw Tools",
-                fillColor = if (toolsOpen) Color.parseColor("#881D2E3B") else Color.parseColor("#7310131A")
+                fillColor = if (toolsOpen) surfaceFillHex("#881D2E3B", "#F21D2E3B") else surfaceFillHex("#7310131A", "#F2181A22")
             ) {
                 closeMenu()
                 if (toolsOpen) closeTools() else openTools()
@@ -900,8 +941,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#8810131A"))
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                setColor(surfaceFillHex("#8810131A", "#F5181A22"))
+                setStroke(dp(1), surfaceStrokeHex("#6638BDF8", "#FF0EA5E9"))
             }
             setPadding(dp(7), dp(7), dp(7), dp(7))
             alpha = 0f
@@ -1186,8 +1227,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(11).toFloat()
-                setColor(Color.parseColor("#5516171C"))
-                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                setColor(surfaceFillHex("#5516171C", "#F216171C"))
+                setStroke(dp(1), surfaceStrokeHex("#55FFFFFF", "#FF383A44"))
             }
         }
 
@@ -1488,8 +1529,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#6616171C"))
-                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                setColor(surfaceFillHex("#6616171C", "#F516171C"))
+                setStroke(dp(1), surfaceStrokeHex("#55FFFFFF", "#FF383A44"))
             }
             setPadding(dp(9), dp(8), dp(9), dp(8))
         }
@@ -1573,8 +1614,8 @@ class FloatingOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#6616171C"))
-                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                setColor(surfaceFillHex("#6616171C", "#F516171C"))
+                setStroke(dp(1), surfaceStrokeHex("#55FFFFFF", "#FF383A44"))
             }
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
@@ -1820,6 +1861,7 @@ class FloatingOverlayService : Service() {
         closeMenu(immediate = true)
         closeTools()
         removeBubble()
+        facecamManager?.hide()
     }
 
     private fun safeAdd(v: View, p: WindowManager.LayoutParams) {

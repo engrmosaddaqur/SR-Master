@@ -109,6 +109,10 @@ export interface AppSettings {
   autoSave: boolean;
   autoDownload: boolean;
   fileNamePrefix: string;
+  autoStopMinutes: number; // 0 = off
+  autoCleanupDays: number; // 0 = off
+  noiseSuppression: boolean;
+  watermarkText: string;
   defaultScreenshotFormat: ScreenshotFormat;
   screenshotQuality: number; // 0.6 to 1.0
   webcam: WebcamOverlayConfig;
@@ -195,6 +199,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSave: true,
   autoDownload: false,
   fileNamePrefix: 'SR_Master',
+  autoStopMinutes: 0,
+  autoCleanupDays: 0,
+  noiseSuppression: true,
+  watermarkText: '',
   defaultScreenshotFormat: 'png',
   screenshotQuality: 0.92,
   webcam: {

@@ -177,8 +177,9 @@
         </Style>
     </Window.Resources>
 
-    <!-- Exact 4" x 0.5" (384 x 48 DIU at 96 DPI) Solid Dark Floating Bar -->
-    <Border CornerRadius="10"
+    <!-- Exact 4" x 0.5" (384 x 48 DIU at 96 DPI) Floating Bar (Solid Dark default, Glass toggleable) -->
+    <Border x:Name="RootBarBorder"
+            CornerRadius="10"
             Background="#191A1E"
             BorderBrush="#323238"
             BorderThickness="1">
@@ -208,7 +209,8 @@
                             <ContextMenu Style="{StaticResource DarkMenu}">
                                 <MenuItem x:Name="ModeFullScreenItem" Style="{StaticResource DarkMenuItem}" Header="✓  Full Screen" Click="ModeFullScreen_Click" />
                                 <MenuItem x:Name="ModeNoTaskbarItem" Style="{StaticResource DarkMenuItem}" Header="    Full Screen without Taskbar" Click="ModeNoTaskbar_Click" />
-                                <MenuItem x:Name="ModeRegionItem" Style="{StaticResource DarkMenuItem}" Header="    Select Region..." Click="ModeSelectRegion_Click" />
+                                <MenuItem x:Name="ModeRegionItem" Style="{StaticResource DarkMenuItem}" Header="    Select Manual" Click="ModeSelectRegion_Click" />
+                                <MenuItem x:Name="ModeWindowItem" Style="{StaticResource DarkMenuItem}" Header="    Select Window..." Click="ModeSelectWindow_Click" />
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
@@ -240,8 +242,8 @@
                               Width="12" Height="12" Stretch="Uniform" Stroke="#D4D4D8" StrokeThickness="1.7" StrokeLineJoin="Round" />
                         <Button.ContextMenu>
                             <ContextMenu Style="{StaticResource DarkMenu}">
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Capture Active Region &amp; Copy" Click="Screenshot_Click" />
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Select Region Screenshot..." Click="RegionScreenshot_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Full Screen" Click="Screenshot_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Select Manual" Click="RegionScreenshot_Click" />
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
@@ -282,13 +284,21 @@
                         <Button.ContextMenu>
                             <ContextMenu Style="{StaticResource DarkMenu}">
                                 <MenuItem Style="{StaticResource DarkMenuItem}" Header="Audio Only (WAV)" Click="StartAudioOnly_Click" />
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Clean Screenshot &amp; Copy (PNG)" Click="Screenshot_Click" />
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Screenshot — Select Region..." Click="RegionScreenshot_Click" />
-                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Drawing Toolbar" Click="ToggleDrawTools_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Screenshot — Full Screen" Click="Screenshot_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Screenshot — Select Manual" Click="RegionScreenshot_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Drawing Toolbar (Ctrl+Alt+D)" Click="ToggleDrawTools_Click" />
                                 <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Floating Bubble" Click="ToggleFloatingBubble_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Facecam PiP" Click="ToggleWebcam_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Privacy Redact Box (Ctrl+Alt+B)" Click="TogglePrivacyBox_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Cursor Spotlight" Click="ToggleSpotlight_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Toggle Quick Zoom Lens (Ctrl+Alt+Z)" Click="ToggleZoom_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Schedule Recording..." Click="ScheduleRecording_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Merge Saved Videos..." Click="MergeVideos_Click" />
                                 <Separator Background="#3A3A3D" Margin="4,3" />
                                 <MenuItem Style="{StaticResource DarkMenuItem}" Header="Open Videos Folder" Click="OpenFolder_Click" />
                                 <MenuItem Style="{StaticResource DarkMenuItem}" Header="Open Screenshots Folder" Click="OpenShotsFolder_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Export Diagnostic Log" Click="ExportLog_Click" />
+                                <MenuItem Style="{StaticResource DarkMenuItem}" Header="Check for Updates" Click="CheckUpdates_Click" />
                                 <Separator Background="#3A3A3D" Margin="4,3" />
                                 <MenuItem Style="{StaticResource DarkMenuItem}" Header="Hide to System Tray" Click="HideToTray_Click" />
                                 <MenuItem Style="{StaticResource DarkMenuItem}" Header="Exit SR Master" Click="ExitApp_Click" />
@@ -317,6 +327,7 @@
                     <DockPanel Margin="0,0,0,6">
                         <TextBlock x:Name="LibraryCountText" Text="Saved Captures (0)" FontSize="11" FontWeight="SemiBold" Foreground="#D4D4D8" DockPanel.Dock="Left" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                            <Button Style="{StaticResource ChipBtn}" Content="Merge" Padding="7,2" Margin="0,0,4,0" FontSize="10" Click="MergeVideos_Click" ToolTip="Combine 2 or more MP4 clips" />
                             <Button Style="{StaticResource ChipBtn}" Content="Folder" Padding="7,2" Margin="0,0,4,0" FontSize="10" Click="OpenFolder_Click" />
                             <Button Style="{StaticResource ChipBtn}" Content="Refresh" Padding="7,2" Margin="0" FontSize="10" Click="RefreshList_Click" />
                         </StackPanel>
@@ -330,36 +341,128 @@
 
             <!-- 3. EXPANDABLE SETTINGS DRAWER (Hidden by default so bar is exact 4" x 0.5") -->
             <Border x:Name="SettingsDrawer" Visibility="Collapsed" BorderBrush="#2F313A" BorderThickness="0,1,0,0" Background="#141519" CornerRadius="0,0,10,10" Padding="10,8">
-                <StackPanel>
-                    <TextBlock Text="Resolution" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
-                    <WrapPanel Margin="0,0,0,4">
-                        <Button x:Name="Res720Btn" Style="{StaticResource ChipBtn}" Content="720P" Click="SetRes_Click" Tag="720" />
-                        <Button x:Name="Res1080Btn" Style="{StaticResource ChipBtn}" Content="1080P" Click="SetRes_Click" Tag="1080" />
-                        <Button x:Name="Res1440Btn" Style="{StaticResource ChipBtn}" Content="1440P" Click="SetRes_Click" Tag="1440" />
-                    </WrapPanel>
+                <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Presets" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button Style="{StaticResource ChipBtn}" Content="Tutorial" Click="ApplyPreset_Click" Tag="tutorial" ToolTip="1080p 30fps, Balanced, Mic+Sys, Ripples ON" />
+                            <Button Style="{StaticResource ChipBtn}" Content="Compact" Click="ApplyPreset_Click" Tag="compact" ToolTip="720p 24fps, Small file" />
+                            <Button Style="{StaticResource ChipBtn}" Content="Silent Demo" Click="ApplyPreset_Click" Tag="silent" ToolTip="1080p 30fps, No audio" />
+                        </WrapPanel>
 
-                    <TextBlock Text="Frame Rate" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
-                    <WrapPanel Margin="0,0,0,4">
-                        <Button x:Name="Fps15Btn" Style="{StaticResource ChipBtn}" Content="15 FPS" Click="SetFps_Click" Tag="15" />
-                        <Button x:Name="Fps24Btn" Style="{StaticResource ChipBtn}" Content="24 FPS" Click="SetFps_Click" Tag="24" />
-                        <Button x:Name="Fps30Btn" Style="{StaticResource ChipBtn}" Content="30 FPS" Click="SetFps_Click" Tag="30" />
-                    </WrapPanel>
+                        <TextBlock Text="Appearance" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="ThemeDarkBtn" Style="{StaticResource ChipBtn}" Content="Solid Dark" Click="SetTheme_Click" Tag="dark" />
+                            <Button x:Name="ThemeGlassBtn" Style="{StaticResource ChipBtn}" Content="Transparent Glass" Click="SetTheme_Click" Tag="glass" />
+                        </WrapPanel>
 
-                    <TextBlock Text="HD Quality / File Size" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
-                    <WrapPanel Margin="0,0,0,4">
-                        <Button x:Name="QualSmallBtn" Style="{StaticResource ChipBtn}" Content="Small" Click="SetQuality_Click" Tag="small" ToolTip="Smallest HD file (H.264 High CRF 28)" />
-                        <Button x:Name="QualBalancedBtn" Style="{StaticResource ChipBtn}" Content="Balanced" Click="SetQuality_Click" Tag="balanced" ToolTip="Crisp HD &amp; low size (H.264 High CRF 24)" />
-                        <Button x:Name="QualHighBtn" Style="{StaticResource ChipBtn}" Content="High" Click="SetQuality_Click" Tag="high" ToolTip="Studio razor-sharp HD (H.264 High CRF 20)" />
-                    </WrapPanel>
+                        <TextBlock Text="Resolution" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="Res720Btn" Style="{StaticResource ChipBtn}" Content="720P" Click="SetRes_Click" Tag="720" />
+                            <Button x:Name="Res1080Btn" Style="{StaticResource ChipBtn}" Content="1080P" Click="SetRes_Click" Tag="1080" />
+                            <Button x:Name="Res1440Btn" Style="{StaticResource ChipBtn}" Content="1440P" Click="SetRes_Click" Tag="1440" />
+                        </WrapPanel>
 
-                    <TextBlock Text="Options" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
-                    <WrapPanel>
-                        <Button x:Name="OptCursorBtn" Style="{StaticResource ChipBtn}" Content="Cursor: ON" Click="ToggleCursor_Click" />
-                        <Button x:Name="OptAutoMinBtn" Style="{StaticResource ChipBtn}" Content="Auto-Hide: ON" Click="ToggleAutoMin_Click" />
-                        <Button x:Name="OptAutoToolsBtn" Style="{StaticResource ChipBtn}" Content="Show Bar: ON" Click="ToggleAutoTools_Click" />
-                        <Button x:Name="OptStartupBtn" Style="{StaticResource ChipBtn}" Content="Startup: ON" Click="ToggleStartup_Click" ToolTip="Start in System Tray when Windows starts" />
-                    </WrapPanel>
-                </StackPanel>
+                        <TextBlock Text="Frame Rate" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="Fps15Btn" Style="{StaticResource ChipBtn}" Content="15 FPS" Click="SetFps_Click" Tag="15" />
+                            <Button x:Name="Fps24Btn" Style="{StaticResource ChipBtn}" Content="24 FPS" Click="SetFps_Click" Tag="24" />
+                            <Button x:Name="Fps30Btn" Style="{StaticResource ChipBtn}" Content="30 FPS" Click="SetFps_Click" Tag="30" />
+                        </WrapPanel>
+
+                        <TextBlock Text="HD Quality / File Size" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="QualSmallBtn" Style="{StaticResource ChipBtn}" Content="Small" Click="SetQuality_Click" Tag="small" ToolTip="Smallest HD file (H.264 High CRF 28)" />
+                            <Button x:Name="QualBalancedBtn" Style="{StaticResource ChipBtn}" Content="Balanced" Click="SetQuality_Click" Tag="balanced" ToolTip="Crisp HD &amp; low size (H.264 High CRF 24)" />
+                            <Button x:Name="QualHighBtn" Style="{StaticResource ChipBtn}" Content="High" Click="SetQuality_Click" Tag="high" ToolTip="Studio razor-sharp HD (H.264 High CRF 20)" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Countdown" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="Cd0Btn" Style="{StaticResource ChipBtn}" Content="Off" Click="SetCountdown_Click" Tag="0" />
+                            <Button x:Name="Cd3Btn" Style="{StaticResource ChipBtn}" Content="3s" Click="SetCountdown_Click" Tag="3" />
+                            <Button x:Name="Cd5Btn" Style="{StaticResource ChipBtn}" Content="5s" Click="SetCountdown_Click" Tag="5" />
+                            <Button x:Name="Cd10Btn" Style="{StaticResource ChipBtn}" Content="10s" Click="SetCountdown_Click" Tag="10" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Monitor &amp; Microphone" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <ComboBox x:Name="MonitorCombo" Margin="0,0,0,4" FontSize="10.5" SelectionChanged="MonitorCombo_SelectionChanged" />
+                        <ComboBox x:Name="MicCombo" Margin="0,0,0,6" FontSize="10.5" SelectionChanged="MicCombo_SelectionChanged" />
+
+                        <TextBlock Text="Encoder (GPU Auto-Detect)" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="EncAutoBtn" Style="{StaticResource ChipBtn}" Content="Auto" Click="SetEncoder_Click" Tag="auto" />
+                            <Button x:Name="EncNvencBtn" Style="{StaticResource ChipBtn}" Content="NVENC" Click="SetEncoder_Click" Tag="nvenc" />
+                            <Button x:Name="EncQsvBtn" Style="{StaticResource ChipBtn}" Content="QSV" Click="SetEncoder_Click" Tag="qsv" />
+                            <Button x:Name="EncAmfBtn" Style="{StaticResource ChipBtn}" Content="AMF" Click="SetEncoder_Click" Tag="amf" />
+                            <Button x:Name="EncCpuBtn" Style="{StaticResource ChipBtn}" Content="CPU" Click="SetEncoder_Click" Tag="cpu" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Auto-Stop Duration" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="Stop0Btn" Style="{StaticResource ChipBtn}" Content="Off" Click="SetAutoStop_Click" Tag="0" />
+                            <Button x:Name="Stop5Btn" Style="{StaticResource ChipBtn}" Content="5m" Click="SetAutoStop_Click" Tag="5" />
+                            <Button x:Name="Stop15Btn" Style="{StaticResource ChipBtn}" Content="15m" Click="SetAutoStop_Click" Tag="15" />
+                            <Button x:Name="Stop30Btn" Style="{StaticResource ChipBtn}" Content="30m" Click="SetAutoStop_Click" Tag="30" />
+                            <Button x:Name="Stop60Btn" Style="{StaticResource ChipBtn}" Content="60m" Click="SetAutoStop_Click" Tag="60" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Auto-Delete Old Captures" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="Clean0Btn" Style="{StaticResource ChipBtn}" Content="Off" Click="SetCleanup_Click" Tag="0" />
+                            <Button x:Name="Clean7Btn" Style="{StaticResource ChipBtn}" Content="7d" Click="SetCleanup_Click" Tag="7" />
+                            <Button x:Name="Clean14Btn" Style="{StaticResource ChipBtn}" Content="14d" Click="SetCleanup_Click" Tag="14" />
+                            <Button x:Name="Clean30Btn" Style="{StaticResource ChipBtn}" Content="30d" Click="SetCleanup_Click" Tag="30" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Options &amp; Recording Aids" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <WrapPanel Margin="0,0,0,4">
+                            <Button x:Name="OptCursorBtn" Style="{StaticResource ChipBtn}" Content="Cursor: ON" Click="ToggleCursor_Click" />
+                            <Button x:Name="OptNoiseBtn" Style="{StaticResource ChipBtn}" Content="Noise Clean: OFF" Click="ToggleNoiseSuppression_Click" />
+                            <Button x:Name="OptRipplesBtn" Style="{StaticResource ChipBtn}" Content="Clicks: OFF" Click="ToggleRipples_Click" />
+                            <Button x:Name="OptKeysBtn" Style="{StaticResource ChipBtn}" Content="Keys: OFF" Click="ToggleKeystrokes_Click" />
+                            <Button x:Name="OptSpotlightBtn" Style="{StaticResource ChipBtn}" Content="Spotlight" Click="ToggleSpotlight_Click" />
+                            <Button x:Name="OptPrivacyBtn" Style="{StaticResource ChipBtn}" Content="Privacy Box" Click="TogglePrivacyBox_Click" />
+                            <Button x:Name="OptZoomBtn" Style="{StaticResource ChipBtn}" Content="Zoom" Click="ToggleZoom_Click" />
+                            <Button x:Name="OptWebcamBtn" Style="{StaticResource ChipBtn}" Content="Facecam" Click="ToggleWebcam_Click" />
+                            <Button x:Name="OptAutoMinBtn" Style="{StaticResource ChipBtn}" Content="Auto-Hide: ON" Click="ToggleAutoMin_Click" />
+                            <Button x:Name="OptAutoToolsBtn" Style="{StaticResource ChipBtn}" Content="Show Bar: ON" Click="ToggleAutoTools_Click" />
+                            <Button x:Name="OptStartupBtn" Style="{StaticResource ChipBtn}" Content="Startup: ON" Click="ToggleStartup_Click" ToolTip="Start in System Tray when Windows starts" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Output Folder &amp; File Prefix" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="FilePrefixBox" Grid.Column="0" FontSize="10" Padding="5,3" Background="#24262C" Foreground="#F5F5F7" BorderBrush="#383A44" LostFocus="FilePrefixBox_LostFocus" ToolTip="Filename prefix (e.g. Lesson, Demo)" />
+                            <Button Grid.Column="1" Style="{StaticResource ChipBtn}" Content="Folder..." Margin="4,0,0,0" Padding="8,3" Click="PickOutputFolder_Click" />
+                        </Grid>
+
+                        <TextBlock Text="Corner Watermark Text (blank = off)" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <TextBox x:Name="WatermarkBox" FontSize="10" Padding="5,3" Margin="0,0,0,6" Background="#24262C" Foreground="#F5F5F7" BorderBrush="#383A44" LostFocus="WatermarkBox_LostFocus" />
+
+                        <TextBlock Text="Hotkeys: Ctrl+Alt+R Rec · P Pause · S Shot · D Draw · B Blur · Z Zoom" FontSize="9.2" Foreground="#71717A" Margin="0,2,0,6" TextWrapping="Wrap" />
+
+                        <TextBlock x:Name="FfmpegStatusText" Text="Encoder: Checking..." FontSize="9.5" Foreground="#38BDF8" Margin="0,0,0,4" TextWrapping="Wrap" />
+
+                        <TextBlock Text="Updates (GitHub owner/repo)" FontSize="10" Foreground="#8E8E93" Margin="0,0,0,3" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="UpdateRepoBox" Grid.Column="0" FontSize="10" Padding="5,3" Background="#24262C" Foreground="#F5F5F7" BorderBrush="#383A44" LostFocus="UpdateRepoBox_LostFocus" />
+                            <Button Grid.Column="1" Style="{StaticResource ChipBtn}" Content="Check" Margin="4,0,0,0" Padding="8,3" Click="CheckUpdates_Click" />
+                        </Grid>
+
+                        <WrapPanel>
+                            <Button Style="{StaticResource ChipBtn}" Content="Schedule Rec" Click="ScheduleRecording_Click" />
+                            <Button Style="{StaticResource ChipBtn}" Content="Export Log" Click="ExportLog_Click" />
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
         </StackPanel>
     </Border>

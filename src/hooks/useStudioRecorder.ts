@@ -104,6 +104,7 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
   const laserPointsRef = useRef<LaserPoint[]>([]);
   const laserColorRef = useRef<string>('#E1364A');
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const stopRecordingRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -327,8 +328,9 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           deviceId: s.micDeviceId ? { exact: s.micDeviceId } : undefined,
-          echoCancellation: true,
-          noiseSuppression: true,
+          echoCancellation: s.noiseSuppression,
+          noiseSuppression: s.noiseSuppression,
+          autoGainControl: s.noiseSuppression,
         },
         video: false,
       });
@@ -636,6 +638,30 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         ctx.restore();
       }
 
+      // Optional custom corner watermark badge burned into recorded output
+      const wm = s.watermarkText.trim();
+      if (wm) {
+        ctx.save();
+        const fontSize = Math.max(13, Math.round(canvas.height * 0.024));
+        ctx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        const metrics = ctx.measureText(wm);
+        const padX = Math.round(fontSize * 0.7);
+        const padY = Math.round(fontSize * 0.42);
+        const boxW = Math.ceil(metrics.width + padX * 2);
+        const boxH = Math.ceil(fontSize + padY * 2);
+        const margin = Math.max(14, Math.round(canvas.height * 0.025));
+        const bx = canvas.width - boxW - margin;
+        const by = canvas.height - boxH - margin;
+        ctx.fillStyle = 'rgba(17, 19, 24, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(bx, by, boxW, boxH, Math.round(fontSize * 0.45));
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(wm, bx + padX, by + boxH / 2 + 0.5);
+        ctx.restore();
+      }
+
       drawRafRef.current = requestAnimationFrame(renderFrame);
     };
 
@@ -753,6 +779,10 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
     }
   }, [cleanupStreams, clearTimers, status]);
 
+  useEffect(() => {
+    stopRecordingRef.current = stopRecording;
+  }, [stopRecording]);
+
   const pauseRecording = useCallback(() => {
     const rec = recorderRef.current;
     if (!rec || rec.state !== 'recording') return;
@@ -773,13 +803,19 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
       rec.resume();
       timerStartRef.current = Date.now();
       timerIntervalRef.current = window.setInterval(() => {
-        setElapsedSeconds((accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000);
+        const secs = (accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000;
+        setElapsedSeconds(secs);
+        const maxMin = settingsRef.current.autoStopMinutes;
+        if (maxMin > 0 && secs >= maxMin * 60) {
+          onNotice(`Auto-stop reached (${maxMin} min) — saving recording.`);
+          stopRecordingRef.current();
+        }
       }, 200);
       setStatus('recording');
     } catch {
       onError('Unable to resume recording.');
     }
-  }, [onError]);
+  }, [onError, onNotice]);
 
   const startRecording = useCallback(
     async (mode: CaptureMode) => {
@@ -799,8 +835,9 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           const micStream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: s.micDeviceId ? { exact: s.micDeviceId } : undefined,
-              echoCancellation: true,
-              noiseSuppression: true,
+              echoCancellation: s.noiseSuppression,
+              noiseSuppression: s.noiseSuppression,
+              autoGainControl: s.noiseSuppression,
               sampleRate: s.audioSampleRate,
             },
             video: false,
@@ -876,7 +913,13 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
             rec.start(500);
             setStatus('recording');
             timerIntervalRef.current = window.setInterval(() => {
-              setElapsedSeconds((accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000);
+              const secs = (accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000;
+              setElapsedSeconds(secs);
+              const maxMin = settingsRef.current.autoStopMinutes;
+              if (maxMin > 0 && secs >= maxMin * 60) {
+                onNotice(`Auto-stop reached (${maxMin} min) — saving recording.`);
+                stopRecordingRef.current();
+              }
             }, 200);
           };
 
@@ -961,8 +1004,9 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
           micStream = await navigator.mediaDevices.getUserMedia({
             audio: {
               deviceId: s.micDeviceId ? { exact: s.micDeviceId } : undefined,
-              echoCancellation: true,
-              noiseSuppression: true,
+              echoCancellation: s.noiseSuppression,
+              noiseSuppression: s.noiseSuppression,
+              autoGainControl: s.noiseSuppression,
               sampleRate: s.audioSampleRate,
             },
             video: false,
@@ -1102,7 +1146,13 @@ export function useStudioRecorder({ settings, onMediaSaved, onError, onNotice }:
         rec.start(500);
         setStatus('recording');
         timerIntervalRef.current = window.setInterval(() => {
-          setElapsedSeconds((accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000);
+          const secs = (accumulatedMsRef.current + (Date.now() - timerStartRef.current)) / 1000;
+          setElapsedSeconds(secs);
+          const maxMin = settingsRef.current.autoStopMinutes;
+          if (maxMin > 0 && secs >= maxMin * 60) {
+            onNotice(`Auto-stop reached (${maxMin} min) — saving recording.`);
+            stopRecordingRef.current();
+          }
         }, 200);
       };
 

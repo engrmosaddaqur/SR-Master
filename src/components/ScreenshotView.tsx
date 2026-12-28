@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, Copy, Crop, Download, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { Camera, Copy, Crop, Download, Image as ImageIcon, Pencil, Trash2 } from 'lucide-react';
 import type { AppSettings, MediaRecordMeta, ScreenshotFormat } from '../types';
 import { formatBytes, formatDate } from '../utils/format';
 
@@ -10,6 +10,7 @@ interface ScreenshotViewProps {
   onTakeScreenshot: (format: ScreenshotFormat) => Promise<void>;
   onTakeRegionScreenshot: (format: ScreenshotFormat) => Promise<void>;
   onOpenRecord: (record: MediaRecordMeta) => void;
+  onAnnotateRecord?: (record: MediaRecordMeta) => void;
   onCopyRecord: (record: MediaRecordMeta) => void;
   onDownloadRecord: (record: MediaRecordMeta) => void;
   onDeleteRecord: (record: MediaRecordMeta) => void;
@@ -22,6 +23,7 @@ export function ScreenshotView({
   onTakeScreenshot,
   onTakeRegionScreenshot,
   onOpenRecord,
+  onAnnotateRecord,
   onCopyRecord,
   onDownloadRecord,
   onDeleteRecord,
@@ -152,6 +154,17 @@ export function ScreenshotView({
                   <div className="text-[11px] text-slate-400 dark:text-[#9A9AA3]/70 mt-0.5">{formatDate(shot.createdAt)}</div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {onAnnotateRecord && (
+                    <button
+                      type="button"
+                      onClick={() => onAnnotateRecord(shot)}
+                      aria-label="Annotate screenshot"
+                      title="Annotate & Blur"
+                      className="p-2 rounded-lg text-slate-600 dark:text-[#9A9AA3] hover:text-[#0EA5E9] hover:bg-sky-500/10 cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onCopyRecord(shot)}

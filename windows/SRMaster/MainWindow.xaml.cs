@@ -10,8 +10,10 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Threading;
 using System.Windows.Media.Imaging;
 using SRMaster.Capture;
+using SRMaster.Helpers;
 using SRMaster.Overlay;
 
 namespace SRMaster;
@@ -29,6 +31,20 @@ public sealed class AppSettings
     public bool RunAtStartup { get; set; } = true;
     public string Quality { get; set; } = "balanced";
     public string RegionMode { get; set; } = "fullscreen";
+    public bool TransparentTheme { get; set; } = false;
+    public int CountdownSeconds { get; set; } = 0;
+    public int MonitorIndex { get; set; } = 0;
+    public int MicDeviceIndex { get; set; } = 0;
+    public bool ShowClickRipples { get; set; } = false;
+    public bool ShowKeystrokes { get; set; } = false;
+    public string UpdateRepo { get; set; } = "";
+    public string EncoderPreference { get; set; } = "auto";
+    public bool NoiseSuppression { get; set; } = false;
+    public int AutoStopMinutes { get; set; } = 0;
+    public int AutoCleanupDays { get; set; } = 0;
+    public string OutputDirectory { get; set; } = "";
+    public string FilePrefix { get; set; } = "SR_Master";
+    public string WatermarkText { get; set; } = "";
 }
 
 internal sealed record MediaEntry(string FullPath, string Name, string Category, long SizeBytes, DateTime Modified);
@@ -40,8 +56,27 @@ public partial class MainWindow : Window
     private readonly FloatingBubbleController _bubble;
     private readonly RecordingBoundaryWindow _boundary = new();
     private readonly TrayManager _tray;
+    private readonly InputFeedbackOverlay _inputFeedback;
+    private WebcamOverlayWindow? _webcamWindow;
+    private PrivacyBlurBoxWindow? _privacyBox;
+    private CursorSpotlightWindow? _spotlightWindow;
+    private QuickZoomWindow? _zoomWindow;
+    private WatermarkOverlayWindow? _watermarkWindow;
+    private IntPtr _lockedWindowHandle;
+    private string? _lockedWindowTitle;
+    private CancellationTokenSource? _countdownCts;
+    private CancellationTokenSource? _scheduleCts;
+    private HwndSource? _hotkeySource;
+    private bool _populatingCombos;
     private readonly string _settingsPath;
     private readonly bool _startedInTray;
+
+    private const int HotkeyRecId = 9101;
+    private const int HotkeyPauseId = 9102;
+    private const int HotkeyShotId = 9103;
+    private const int HotkeyDrawId = 9104;
+    private const int HotkeyBlurId = 9105;
+    private const int HotkeyZoomId = 9106;
 
     private AppSettings _settings = new();
     private Rect? _selectedRegion;
@@ -77,6 +112,7 @@ public partial class MainWindow : Window
 
         // Sync per-user Windows Startup registry entry so SR Master stays in System Tray after login
         StartupManager.SetEnabled(_settings.RunAtStartup);
+        _inputFeedback = new InputFeedbackOverlay(Dispatcher);
 
         _floating = new FloatingControlController(
             onToolsVisibilityChanged: open => Dispatcher.Invoke(() =>
@@ -141,7 +177,19 @@ public partial class MainWindow : Window
             });
         };
 
+        _engine.AutoStopRequested += () =>
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(StopRecording);
+        };
+
+        ApplyThemeInternal();
+        PopulateDeviceCombos();
         SyncAllUi();
+        if (_settings.AutoCleanupDays > 0)
+        {
+            MediaTools.CleanupOldFiles(new[] { EffectiveOutputDirectory(), GraphicsCaptureEngine.DefaultScreenshotDirectory }, _settings.AutoCleanupDays);
+        }
         RefreshVideoList();
         _tray.UpdateState(false, false, _settings.RunAtStartup);
 
@@ -149,6 +197,7 @@ public partial class MainWindow : Window
         {
             // Keep the floating 4" x 0.5" control bar invisible to screen captures
             NativeMethods.ExcludeFromCapture(this);
+            RegisterGlobalHotkeys();
         };
 
         Loaded += (_, _) =>
@@ -169,12 +218,100 @@ public partial class MainWindow : Window
                 HideToTray();
                 return;
             }
-            _tray.Dispose();
-            _boundary.Close();
-            _bubble.Dispose();
-            _floating.Dispose();
-            _engine.Dispose();
+            CleanupBeforeExit();
         };
+    }
+
+    private void RegisterGlobalHotkeys()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            _hotkeySource = HwndSource.FromHwnd(hwnd);
+            _hotkeySource?.AddHook(HotkeyWndProc);
+            uint mods = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT;
+            NativeMethods.RegisterHotKey(hwnd, HotkeyRecId, mods, 0x52);   // Ctrl+Alt+R
+            NativeMethods.RegisterHotKey(hwnd, HotkeyPauseId, mods, 0x50); // Ctrl+Alt+P
+            NativeMethods.RegisterHotKey(hwnd, HotkeyShotId, mods, 0x53);  // Ctrl+Alt+S
+            NativeMethods.RegisterHotKey(hwnd, HotkeyDrawId, mods, 0x44);  // Ctrl+Alt+D
+            NativeMethods.RegisterHotKey(hwnd, HotkeyBlurId, mods, 0x42);  // Ctrl+Alt+B
+            NativeMethods.RegisterHotKey(hwnd, HotkeyZoomId, mods, 0x5A);  // Ctrl+Alt+Z
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Global hotkey registration partial/failed: {ex.Message}");
+        }
+    }
+
+    private void UnregisterGlobalHotkeys()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            NativeMethods.UnregisterHotKey(hwnd, HotkeyRecId);
+            NativeMethods.UnregisterHotKey(hwnd, HotkeyPauseId);
+            NativeMethods.UnregisterHotKey(hwnd, HotkeyShotId);
+            NativeMethods.UnregisterHotKey(hwnd, HotkeyDrawId);
+            NativeMethods.UnregisterHotKey(hwnd, HotkeyBlurId);
+            NativeMethods.UnregisterHotKey(hwnd, HotkeyZoomId);
+            _hotkeySource?.RemoveHook(HotkeyWndProc);
+        }
+        catch { }
+    }
+
+    private IntPtr HotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_HOTKEY)
+        {
+            switch (wParam.ToInt32())
+            {
+                case HotkeyRecId:
+                    Dispatcher.BeginInvoke(() => RecBtn_Click(this, new RoutedEventArgs()));
+                    handled = true;
+                    break;
+                case HotkeyPauseId:
+                    Dispatcher.BeginInvoke(() => PauseBtn_Click(this, new RoutedEventArgs()));
+                    handled = true;
+                    break;
+                case HotkeyShotId:
+                    Dispatcher.BeginInvoke(CaptureCleanScreenshot);
+                    handled = true;
+                    break;
+                case HotkeyDrawId:
+                    Dispatcher.BeginInvoke(() => _floating.ToggleTools());
+                    handled = true;
+                    break;
+                case HotkeyBlurId:
+                    Dispatcher.BeginInvoke(() => TogglePrivacyBox_Click(this, new RoutedEventArgs()));
+                    handled = true;
+                    break;
+                case HotkeyZoomId:
+                    Dispatcher.BeginInvoke(() => ToggleZoom_Click(this, new RoutedEventArgs()));
+                    handled = true;
+                    break;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void CleanupBeforeExit()
+    {
+        try { _countdownCts?.Cancel(); } catch { }
+        try { _scheduleCts?.Cancel(); } catch { }
+        UnregisterGlobalHotkeys();
+        try { _inputFeedback.Dispose(); } catch { }
+        try { _webcamWindow?.Close(); _webcamWindow = null; } catch { }
+        try { _privacyBox?.Close(); _privacyBox = null; } catch { }
+        try { _spotlightWindow?.Close(); _spotlightWindow = null; } catch { }
+        try { _zoomWindow?.Close(); _zoomWindow = null; } catch { }
+        try { _watermarkWindow?.Close(); _watermarkWindow = null; } catch { }
+        try { _tray.Dispose(); } catch { }
+        try { _boundary.Close(); } catch { }
+        try { _bubble.Dispose(); } catch { }
+        try { _floating.Dispose(); } catch { }
+        try { _engine.Dispose(); } catch { }
     }
 
     public void EnsureHandleInitializedForTray()
@@ -205,10 +342,7 @@ public partial class MainWindow : Window
     {
         if (_allowRealExit) return;
         _allowRealExit = true;
-        try { _tray.Dispose(); } catch { }
-        try { _boundary.Close(); } catch { }
-        try { _floating.Dispose(); } catch { }
-        try { _engine.Dispose(); } catch { }
+        CleanupBeforeExit();
         try { Close(); } catch { }
         Application.Current.Shutdown();
     }
@@ -235,6 +369,8 @@ public partial class MainWindow : Window
             _settings.RegionMode = "fullscreen";
         if (_settings.RegionMode == "custom")
             _settings.RegionMode = "fullscreen";
+        if (_settings.CountdownSeconds is not (0 or 3 or 5 or 10))
+            _settings.CountdownSeconds = 0;
     }
 
     private void SaveSettings()
@@ -302,6 +438,8 @@ public partial class MainWindow : Window
     private void ModeFullScreen_Click(object sender, RoutedEventArgs e)
     {
         _selectedRegion = null;
+        _lockedWindowHandle = IntPtr.Zero;
+        _lockedWindowTitle = null;
         _settings.RegionMode = "fullscreen";
         SaveSettings();
         SyncRegionUi();
@@ -311,6 +449,8 @@ public partial class MainWindow : Window
     private void ModeNoTaskbar_Click(object sender, RoutedEventArgs e)
     {
         _selectedRegion = null;
+        _lockedWindowHandle = IntPtr.Zero;
+        _lockedWindowTitle = null;
         _settings.RegionMode = "workarea";
         SaveSettings();
         SyncRegionUi();
@@ -328,6 +468,8 @@ public partial class MainWindow : Window
 
         if (ok == true && selector.SelectedPhysicalBounds.HasValue)
         {
+            _lockedWindowHandle = IntPtr.Zero;
+            _lockedWindowTitle = null;
             _selectedRegion = selector.SelectedPhysicalBounds.Value;
             _settings.RegionMode = "custom";
             SyncRegionUi();
@@ -335,8 +477,34 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ModeSelectWindow_Click(object sender, RoutedEventArgs e)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var dlg = new WindowPickerDialog(hwnd) { Owner = this };
+        if (dlg.ShowDialog() == true && dlg.SelectedWindow != null)
+        {
+            _lockedWindowHandle = dlg.SelectedWindow.Handle;
+            _lockedWindowTitle = dlg.SelectedWindow.Title;
+            _selectedRegion = null;
+            _settings.RegionMode = "window";
+            SyncRegionUi();
+            _boundary.FlashPreview(ResolveActiveCaptureBounds());
+        }
+    }
+
+    private string EffectiveOutputDirectory() =>
+        !string.IsNullOrWhiteSpace(_settings.OutputDirectory) && Directory.Exists(_settings.OutputDirectory)
+            ? _settings.OutputDirectory
+            : GraphicsCaptureEngine.DefaultOutputDirectory;
+
     private System.Drawing.Rectangle ResolveActiveCaptureBounds()
     {
+        if (_settings.RegionMode == "window" && _lockedWindowHandle != IntPtr.Zero &&
+            WindowPickerDialog.GetWindowRect(_lockedWindowHandle, out var wr))
+        {
+            return new System.Drawing.Rectangle(wr.Left, wr.Top, Math.Max(16, wr.Right - wr.Left), Math.Max(16, wr.Bottom - wr.Top));
+        }
+
         if (_settings.RegionMode == "custom" && _selectedRegion.HasValue)
         {
             var r = _selectedRegion.Value;
@@ -347,9 +515,13 @@ public partial class MainWindow : Window
                 Math.Max(16, (int)r.Height));
         }
 
-        var screen = System.Windows.Forms.Screen.PrimaryScreen;
-        if (screen != null)
-            return _settings.RegionMode == "workarea" ? screen.WorkingArea : screen.Bounds;
+        var monitors = GraphicsCaptureEngine.GetMonitors();
+        if (monitors.Count > 0)
+        {
+            int idx = Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1);
+            var m = monitors[idx];
+            return _settings.RegionMode == "workarea" ? m.WorkingArea : m.Bounds;
+        }
 
         return new System.Drawing.Rectangle(0, 0, 1920, 1080);
     }
@@ -359,17 +531,21 @@ public partial class MainWindow : Window
         bool isFull = _settings.RegionMode == "fullscreen";
         bool isNoBar = _settings.RegionMode == "workarea";
         bool isCustom = _settings.RegionMode == "custom" && _selectedRegion.HasValue;
+        bool isWin = _settings.RegionMode == "window" && _lockedWindowHandle != IntPtr.Zero;
 
         ModeFullScreenItem.Header = (isFull ? "✓  " : "    ") + "Full Screen";
         ModeNoTaskbarItem.Header = (isNoBar ? "✓  " : "    ") + "Full Screen without Taskbar";
-        ModeRegionItem.Header = (isCustom ? "✓  " : "    ") + "Select Region...";
+        ModeRegionItem.Header = (isCustom ? "✓  " : "    ") + "Select Manual";
+        ModeWindowItem.Header = (isWin ? "✓  " : "    ") + (isWin ? $"Window: {_lockedWindowTitle}" : "Select Window...");
 
         ModeCardBtn.BorderBrush = (Brush)new BrushConverter().ConvertFromString("#2563EB")!;
         ModeCardBtn.ToolTip = isNoBar
             ? "Region: Full Screen without Taskbar"
             : isCustom
                 ? $"Region: {(int)_selectedRegion!.Value.Width}×{(int)_selectedRegion.Value.Height}"
-                : "Region: Full Screen";
+                : isWin
+                    ? $"Window: {_lockedWindowTitle}"
+                    : "Region: Full Screen";
     }
 
     private void ToggleSysAudio_Click(object sender, RoutedEventArgs e)
@@ -439,19 +615,116 @@ public partial class MainWindow : Window
         ApplyChip(QualBalancedBtn, _settings.Quality == "balanced", "Balanced");
         ApplyChip(QualHighBtn, _settings.Quality == "high", "High");
 
+        ApplyChip(Cd0Btn, _settings.CountdownSeconds == 0, "Off");
+        ApplyChip(Cd3Btn, _settings.CountdownSeconds == 3, "3s");
+        ApplyChip(Cd5Btn, _settings.CountdownSeconds == 5, "5s");
+        ApplyChip(Cd10Btn, _settings.CountdownSeconds == 10, "10s");
+
+        ApplyChip(ThemeDarkBtn, !_settings.TransparentTheme, "Solid Dark");
+        ApplyChip(ThemeGlassBtn, _settings.TransparentTheme, "Transparent Glass");
+
+        ApplyChip(EncAutoBtn, _settings.EncoderPreference == "auto", "Auto");
+        ApplyChip(EncNvencBtn, _settings.EncoderPreference == "nvenc", "NVENC");
+        ApplyChip(EncQsvBtn, _settings.EncoderPreference == "qsv", "QSV");
+        ApplyChip(EncAmfBtn, _settings.EncoderPreference == "amf", "AMF");
+        ApplyChip(EncCpuBtn, _settings.EncoderPreference == "cpu", "CPU");
+
+        ApplyChip(Stop0Btn, _settings.AutoStopMinutes == 0, "Off");
+        ApplyChip(Stop5Btn, _settings.AutoStopMinutes == 5, "5m");
+        ApplyChip(Stop15Btn, _settings.AutoStopMinutes == 15, "15m");
+        ApplyChip(Stop30Btn, _settings.AutoStopMinutes == 30, "30m");
+        ApplyChip(Stop60Btn, _settings.AutoStopMinutes == 60, "60m");
+
+        ApplyChip(Clean0Btn, _settings.AutoCleanupDays == 0, "Off");
+        ApplyChip(Clean7Btn, _settings.AutoCleanupDays == 7, "7d");
+        ApplyChip(Clean14Btn, _settings.AutoCleanupDays == 14, "14d");
+        ApplyChip(Clean30Btn, _settings.AutoCleanupDays == 30, "30d");
+
         ApplyChip(OptCursorBtn, _settings.ShowCursor, $"Cursor: {(_settings.ShowCursor ? "ON" : "OFF")}");
+        ApplyChip(OptNoiseBtn, _settings.NoiseSuppression, $"Noise Clean: {(_settings.NoiseSuppression ? "ON" : "OFF")}");
+        ApplyChip(OptRipplesBtn, _settings.ShowClickRipples, $"Clicks: {(_settings.ShowClickRipples ? "ON" : "OFF")}");
+        ApplyChip(OptKeysBtn, _settings.ShowKeystrokes, $"Keys: {(_settings.ShowKeystrokes ? "ON" : "OFF")}");
+        ApplyChip(OptSpotlightBtn, _spotlightWindow?.IsVisible == true, _spotlightWindow?.IsVisible == true ? "Spotlight: ON" : "Spotlight");
+        ApplyChip(OptPrivacyBtn, _privacyBox?.IsVisible == true, _privacyBox?.IsVisible == true ? "Privacy: ON" : "Privacy Box");
+        ApplyChip(OptZoomBtn, _zoomWindow?.IsVisible == true, _zoomWindow?.IsVisible == true ? "Zoom: ON" : "Zoom");
+        ApplyChip(OptWebcamBtn, _webcamWindow?.IsVisible == true, _webcamWindow?.IsVisible == true ? "Facecam: ON" : "Facecam");
         ApplyChip(OptAutoMinBtn, _settings.AutoMinimize, $"Auto-Hide: {(_settings.AutoMinimize ? "ON" : "OFF")}");
         ApplyChip(OptAutoToolsBtn, _settings.AutoShowTools, $"Show Bar: {(_settings.AutoShowTools ? "ON" : "OFF")}");
         ApplyChip(OptStartupBtn, _settings.RunAtStartup, $"Startup: {(_settings.RunAtStartup ? "ON" : "OFF")}");
+
+        var ff = GraphicsCaptureEngine.FindFfmpegExecutable();
+        if (ff != null)
+        {
+            var resolved = GraphicsCaptureEngine.ResolveEncoder(_settings.EncoderPreference);
+            FfmpegStatusText.Text = $"Encoder: {resolved} Ready (Trim/GIF/Compress/Merge)";
+            FfmpegStatusText.Foreground = (Brush)new BrushConverter().ConvertFromString("#22C55E")!;
+        }
+        else
+        {
+            FfmpegStatusText.Text = "Encoder: Fallback AVI (add ffmpeg.exe for MP4/Trim/GIF/Compress)";
+            FfmpegStatusText.Foreground = (Brush)new BrushConverter().ConvertFromString("#F59E0B")!;
+        }
+        if (!UpdateRepoBox.IsFocused)
+            UpdateRepoBox.Text = _settings.UpdateRepo ?? "";
+        if (!FilePrefixBox.IsFocused)
+            FilePrefixBox.Text = _settings.FilePrefix ?? "SR_Master";
+        if (!WatermarkBox.IsFocused)
+            WatermarkBox.Text = _settings.WatermarkText ?? "";
+
         _tray.UpdateState(_engine.IsRecording, _engine.IsPaused, _settings.RunAtStartup, _lastTimerText);
     }
 
-    private static void ApplyChip(Button btn, bool active, string label)
+    private void ApplyChip(Button btn, bool active, string label)
     {
+        var idleBg = _settings.TransparentTheme ? "#2CFFFFFF" : "#24262C";
+        var idleBd = _settings.TransparentTheme ? "#4DFFFFFF" : "#383A44";
         btn.Content = label;
-        btn.Background = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : "#24262C")!;
-        btn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : "#383A44")!;
+        btn.Background = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : idleBg)!;
+        btn.BorderBrush = (Brush)new BrushConverter().ConvertFromString(active ? "#0EA5E9" : idleBd)!;
         btn.Foreground = active ? Brushes.White : (Brush)new BrushConverter().ConvertFromString("#F5F5F7")!;
+    }
+
+    private void ApplyThemeInternal()
+    {
+        bool glass = _settings.TransparentTheme;
+        var bc = new BrushConverter();
+        RootBarBorder.Background = (Brush)bc.ConvertFromString(glass ? "#6616171C" : "#191A1E")!;
+        RootBarBorder.BorderBrush = (Brush)bc.ConvertFromString(glass ? "#55FFFFFF" : "#323238")!;
+        VideoListDrawer.Background = (Brush)bc.ConvertFromString(glass ? "#7716171C" : "#141519")!;
+        SettingsDrawer.Background = (Brush)bc.ConvertFromString(glass ? "#7716171C" : "#141519")!;
+        _floating.ApplyTheme(glass);
+        _bubble.ApplyTheme(glass);
+        _webcamWindow?.ApplyTheme(glass);
+    }
+
+    private void PopulateDeviceCombos()
+    {
+        _populatingCombos = true;
+        try
+        {
+            MonitorCombo.Items.Clear();
+            var monitors = GraphicsCaptureEngine.GetMonitors();
+            foreach (var m in monitors) MonitorCombo.Items.Add(m.Label);
+            if (monitors.Count > 0)
+                MonitorCombo.SelectedIndex = Math.Clamp(_settings.MonitorIndex, 0, monitors.Count - 1);
+
+            MicCombo.Items.Clear();
+            var mics = GraphicsCaptureEngine.GetMicrophoneDevices();
+            if (mics.Count == 0)
+            {
+                MicCombo.Items.Add("No microphone detected");
+                MicCombo.SelectedIndex = 0;
+            }
+            else
+            {
+                foreach (var mic in mics) MicCombo.Items.Add(mic.Name);
+                MicCombo.SelectedIndex = Math.Clamp(_settings.MicDeviceIndex, 0, mics.Count - 1);
+            }
+        }
+        finally
+        {
+            _populatingCombos = false;
+        }
     }
 
     // ================ RECORDING ================
@@ -502,7 +775,7 @@ public partial class MainWindow : Window
                 Height: h,
                 FrameRate: _settings.FrameRate,
                 VideoBitrateBps: targetBitrate,
-                OutputDirectory: GraphicsCaptureEngine.DefaultOutputDirectory,
+                OutputDirectory: EffectiveOutputDirectory(),
                 CaptureSystemAudio: _settings.CaptureSystem,
                 CaptureMicrophone: _settings.CaptureMic,
                 MicDeviceName: null,
@@ -510,9 +783,33 @@ public partial class MainWindow : Window
                 RegionLeft: captureBounds.Left,
                 RegionTop: captureBounds.Top,
                 RegionWidth: captureBounds.Width,
-                RegionHeight: captureBounds.Height);
+                RegionHeight: captureBounds.Height,
+                MicDeviceIndex: _settings.MicDeviceIndex,
+                EncoderPreference: _settings.EncoderPreference,
+                NoiseSuppression: _settings.NoiseSuppression,
+                TargetWindowHandle: _settings.RegionMode == "window" ? _lockedWindowHandle : IntPtr.Zero,
+                FilePrefix: _settings.FilePrefix,
+                MaxDurationSeconds: _settings.AutoStopMinutes * 60);
+
+            if (!string.IsNullOrWhiteSpace(_settings.WatermarkText))
+            {
+                _watermarkWindow ??= new WatermarkOverlayWindow();
+                _watermarkWindow.UpdateText(_settings.WatermarkText);
+            }
+            else
+            {
+                _watermarkWindow?.Hide();
+            }
 
             TimerText.Text = "00:00";
+
+            if (_settings.CountdownSeconds > 0)
+            {
+                _countdownCts?.Cancel();
+                _countdownCts = new CancellationTokenSource();
+                bool go = await CountdownOverlayWindow.RunCountdownAsync(_settings.CountdownSeconds, _countdownCts.Token);
+                if (!go) return;
+            }
 
             if (_settings.AutoMinimize)
             {
@@ -522,6 +819,7 @@ public partial class MainWindow : Window
 
             // Show blue recording boundary around Full Screen, Full Screen without Taskbar, or Custom Region
             _boundary.ShowForRecording(captureBounds);
+            _inputFeedback.Configure(_settings.ShowClickRipples, _settings.ShowKeystrokes);
 
             if (_settings.AutoShowTools)
                 _floating.OpenTools();
@@ -531,6 +829,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            AppLogger.Error("Start recording failed", ex);
+            _inputFeedback.Configure(false, false);
             _boundary.HideBoundary();
             RestoreMainBar();
             MessageBox.Show($"Could not start recording:\n\n{ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -578,6 +878,8 @@ public partial class MainWindow : Window
     private void StopRecording()
     {
         if (!_engine.IsRecording) return;
+        _inputFeedback.Configure(false, false);
+        _watermarkWindow?.Hide();
         _boundary.HideBoundary();
         var saved = _engine.Stop();
         Title = saved != null ? $"SR Master · Saved {Path.GetFileName(saved)}" : "SR Master";
@@ -718,8 +1020,9 @@ public partial class MainWindow : Window
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(GraphicsCaptureEngine.DefaultOutputDirectory);
-        OpenShell(GraphicsCaptureEngine.DefaultOutputDirectory);
+        var dir = EffectiveOutputDirectory();
+        Directory.CreateDirectory(dir);
+        OpenShell(dir);
     }
 
     private void OpenShotsFolder_Click(object sender, RoutedEventArgs e)
@@ -812,12 +1115,339 @@ public partial class MainWindow : Window
         SyncAllUi();
     }
 
+    private void ApplyPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not string preset) return;
+        switch (preset)
+        {
+            case "tutorial":
+                _settings.ResolutionHeight = 1080;
+                _settings.FrameRate = 30;
+                _settings.Quality = "balanced";
+                _settings.CaptureMic = true;
+                _settings.CaptureSystem = true;
+                _settings.ShowCursor = true;
+                _settings.ShowClickRipples = true;
+                break;
+            case "compact":
+                _settings.ResolutionHeight = 720;
+                _settings.FrameRate = 24;
+                _settings.Quality = "small";
+                _settings.CaptureMic = true;
+                _settings.CaptureSystem = false;
+                break;
+            case "silent":
+                _settings.ResolutionHeight = 1080;
+                _settings.FrameRate = 30;
+                _settings.Quality = "balanced";
+                _settings.CaptureMic = false;
+                _settings.CaptureSystem = false;
+                break;
+        }
+        SaveSettings();
+        SyncAllUi();
+    }
+
+    private void SetTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string t)
+        {
+            _settings.TransparentTheme = t == "glass";
+            SaveSettings();
+            ApplyThemeInternal();
+            SyncAllUi();
+        }
+    }
+
+    private void SetCountdown_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string tag && int.TryParse(tag, out int sec))
+        {
+            _settings.CountdownSeconds = sec;
+            SaveSettings();
+            SyncAllUi();
+        }
+    }
+
+    private void MonitorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_populatingCombos || MonitorCombo.SelectedIndex < 0) return;
+        _settings.MonitorIndex = MonitorCombo.SelectedIndex;
+        SaveSettings();
+    }
+
+    private void MicCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_populatingCombos || MicCombo.SelectedIndex < 0) return;
+        _settings.MicDeviceIndex = MicCombo.SelectedIndex;
+        SaveSettings();
+    }
+
+    private void ToggleRipples_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ShowClickRipples = !_settings.ShowClickRipples;
+        SaveSettings();
+        if (_engine.IsRecording) _inputFeedback.Configure(_settings.ShowClickRipples, _settings.ShowKeystrokes);
+        SyncAllUi();
+    }
+
+    private void ToggleKeystrokes_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ShowKeystrokes = !_settings.ShowKeystrokes;
+        SaveSettings();
+        if (_engine.IsRecording) _inputFeedback.Configure(_settings.ShowClickRipples, _settings.ShowKeystrokes);
+        SyncAllUi();
+    }
+
+    private void ToggleWebcam_Click(object sender, RoutedEventArgs e)
+    {
+        if (_webcamWindow == null)
+        {
+            _webcamWindow = new WebcamOverlayWindow();
+            _webcamWindow.ApplyTheme(_settings.TransparentTheme);
+            _webcamWindow.Show();
+        }
+        else if (_webcamWindow.IsVisible)
+        {
+            _webcamWindow.Hide();
+        }
+        else
+        {
+            _webcamWindow.ApplyTheme(_settings.TransparentTheme);
+            _webcamWindow.Show();
+        }
+        SyncAllUi();
+    }
+
+    private void UpdateRepoBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _settings.UpdateRepo = UpdateRepoBox.Text.Trim();
+        SaveSettings();
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.UpdateRepo = UpdateRepoBox.Text.Trim();
+        SaveSettings();
+        var res = await UpdateChecker.CheckAsync(_settings.UpdateRepo);
+        if (res.UpdateAvailable && !string.IsNullOrWhiteSpace(res.ReleaseUrl))
+        {
+            var go = MessageBox.Show($"{res.Message}\n\nOpen the GitHub Releases page now?", "SR Master Updates", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (go == MessageBoxResult.Yes) OpenShell(res.ReleaseUrl);
+        }
+        else
+        {
+            MessageBox.Show(res.Message, "SR Master Updates", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void ExportLog_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = AppLogger.ExportSnapshot();
+            _tray.ShowNotice("Diagnostic log exported", path, 2400);
+            OpenShell(Path.GetDirectoryName(path) ?? path);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not export log: {ex.Message}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void SetEncoder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string enc)
+        {
+            _settings.EncoderPreference = enc;
+            SaveSettings();
+            SyncAllUi();
+        }
+    }
+
+    private void SetAutoStop_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string tag && int.TryParse(tag, out int m))
+        {
+            _settings.AutoStopMinutes = m;
+            SaveSettings();
+            SyncAllUi();
+        }
+    }
+
+    private void SetCleanup_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string tag && int.TryParse(tag, out int d))
+        {
+            _settings.AutoCleanupDays = d;
+            SaveSettings();
+            SyncAllUi();
+        }
+    }
+
+    private void ToggleNoiseSuppression_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.NoiseSuppression = !_settings.NoiseSuppression;
+        SaveSettings();
+        SyncAllUi();
+    }
+
+    private void TogglePrivacyBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (_privacyBox == null)
+        {
+            _privacyBox = new PrivacyBlurBoxWindow();
+            _privacyBox.Show();
+        }
+        else if (_privacyBox.IsVisible)
+        {
+            _privacyBox.Hide();
+        }
+        else
+        {
+            _privacyBox.Show();
+        }
+        SyncAllUi();
+    }
+
+    private void ToggleSpotlight_Click(object sender, RoutedEventArgs e)
+    {
+        _spotlightWindow ??= new CursorSpotlightWindow();
+        if (_spotlightWindow.IsVisible) _spotlightWindow.Disable();
+        else _spotlightWindow.Enable();
+        SyncAllUi();
+    }
+
+    private void ToggleZoom_Click(object sender, RoutedEventArgs e)
+    {
+        _zoomWindow ??= new QuickZoomWindow();
+        if (_zoomWindow.IsVisible) _zoomWindow.Disable();
+        else _zoomWindow.Enable();
+        SyncAllUi();
+    }
+
+    private void FilePrefixBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _settings.FilePrefix = string.IsNullOrWhiteSpace(FilePrefixBox.Text) ? "SR_Master" : FilePrefixBox.Text.Trim();
+        SaveSettings();
+    }
+
+    private void WatermarkBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _settings.WatermarkText = WatermarkBox.Text.Trim();
+        SaveSettings();
+        if (_engine.IsRecording)
+        {
+            if (!string.IsNullOrWhiteSpace(_settings.WatermarkText))
+            {
+                _watermarkWindow ??= new WatermarkOverlayWindow();
+                _watermarkWindow.UpdateText(_settings.WatermarkText);
+            }
+            else
+            {
+                _watermarkWindow?.Hide();
+            }
+        }
+    }
+
+    private void PickOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        using var fbd = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Choose where SR Master saves video recordings",
+            SelectedPath = EffectiveOutputDirectory()
+        };
+        if (fbd.ShowDialog() == System.Windows.Forms.DialogResult.OK && Directory.Exists(fbd.SelectedPath))
+        {
+            _settings.OutputDirectory = fbd.SelectedPath;
+            SaveSettings();
+            RefreshVideoList();
+            _tray.ShowNotice("Output folder updated", fbd.SelectedPath, 2200);
+        }
+    }
+
+    private void ScheduleRecording_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Window
+        {
+            Title = "Schedule Recording",
+            Width = 300,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStyle = WindowStyle.ToolWindow,
+            ResizeMode = ResizeMode.NoResize,
+            Owner = this,
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x18, 0x1F)),
+            Foreground = Brushes.White
+        };
+        var p = new StackPanel { Margin = new Thickness(14) };
+        p.Children.Add(new TextBlock { Text = "Start recording in how many minutes?", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 8) });
+        var box = new TextBox { Text = "5", Background = new SolidColorBrush(Color.FromRgb(0x24, 0x26, 0x2C)), Foreground = Brushes.White, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 10) };
+        p.Children.Add(box);
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var goBtn = new Button { Content = "Schedule", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 6, 0), Background = new SolidColorBrush(Color.FromRgb(0x0E, 0xA5, 0xE9)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        var cancelBtn = new Button { Content = "Cancel Timer", Padding = new Thickness(10, 5, 10, 5), Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x30, 0x38)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        cancelBtn.Click += (_, _) => { _scheduleCts?.Cancel(); Title = "SR Master"; dlg.Close(); };
+        goBtn.Click += (_, _) =>
+        {
+            if (!double.TryParse(box.Text, out double mins) || mins <= 0) return;
+            _scheduleCts?.Cancel();
+            _scheduleCts = new CancellationTokenSource();
+            var tok = _scheduleCts.Token;
+            dlg.Close();
+            Title = $"SR Master · Scheduled in {mins:0.#}m";
+            _tray.ShowNotice("Recording scheduled", $"Will start in {mins:0.#} minute(s).", 2600);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMinutes(mins), tok);
+                    if (!tok.IsCancellationRequested)
+                        await Dispatcher.InvokeAsync(() => RecBtn_Click(this, new RoutedEventArgs()));
+                }
+                catch { }
+            }, tok);
+        };
+        btnRow.Children.Add(goBtn);
+        btnRow.Children.Add(cancelBtn);
+        p.Children.Add(btnRow);
+        dlg.Content = p;
+        dlg.ShowDialog();
+    }
+
+    private async void MergeVideos_Click(object sender, RoutedEventArgs e)
+    {
+        var ofd = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select 2 or more MP4 clips to merge (in order)",
+            Filter = "MP4 Videos (*.mp4)|*.mp4",
+            Multiselect = true,
+            InitialDirectory = EffectiveOutputDirectory()
+        };
+        if (ofd.ShowDialog(this) != true || ofd.FileNames.Length < 2) return;
+        Title = "SR Master · Merging clips...";
+        var (ok, outPath, err) = await MediaTools.MergeVideosAsync(ofd.FileNames, EffectiveOutputDirectory());
+        if (ok)
+        {
+            Title = $"SR Master · Merged {Path.GetFileName(outPath)}";
+            RefreshVideoList();
+            MessageBox.Show($"Merged {ofd.FileNames.Length} clips into:\n{Path.GetFileName(outPath)}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else
+        {
+            Title = "SR Master";
+            MessageBox.Show($"Merge failed:\n{err}", "SR Master", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void RefreshList_Click(object sender, RoutedEventArgs e) => RefreshVideoList();
 
     private void RefreshVideoList()
     {
         var entries = new List<MediaEntry>();
-        ScanDir(GraphicsCaptureEngine.DefaultOutputDirectory, entries);
+        ScanDir(EffectiveOutputDirectory(), entries);
+        if (!string.Equals(EffectiveOutputDirectory(), GraphicsCaptureEngine.DefaultOutputDirectory, StringComparison.OrdinalIgnoreCase))
+            ScanDir(GraphicsCaptureEngine.DefaultOutputDirectory, entries);
         ScanDir(GraphicsCaptureEngine.DefaultScreenshotDirectory, entries);
         entries = entries.OrderByDescending(x => x.Modified).ToList();
 
@@ -852,6 +1482,20 @@ public partial class MainWindow : Window
             var openBtn = new Button { Content = "Open", Style = (Style)Resources["ChipBtn"], Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 3, 0), FontSize = 10, Background = (Brush)new BrushConverter().ConvertFromString("#0EA5E9")!, Foreground = Brushes.White, BorderBrush = Brushes.Transparent };
             openBtn.Click += (_, _) => OpenShell(item.FullPath);
 
+            actions.Children.Add(openBtn);
+            if (item.Category == "video")
+            {
+                var editBtn = new Button { Content = "Trim", Style = (Style)Resources["ChipBtn"], Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 3, 0), FontSize = 10, ToolTip = "Quick Trim or Export GIF" };
+                editBtn.Click += (_, _) =>
+                {
+                    var dlg = new MediaEditorDialog(item.FullPath) { Owner = this };
+                    dlg.ShowDialog();
+                    if (!string.IsNullOrEmpty(dlg.CreatedOutputPath))
+                        RefreshVideoList();
+                };
+                actions.Children.Add(editBtn);
+            }
+
             var delBtn = new Button { Content = "Del", Style = (Style)Resources["ChipBtn"], Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0), FontSize = 10 };
             delBtn.Click += (_, _) =>
             {
@@ -863,12 +1507,11 @@ public partial class MainWindow : Window
                 }
             };
 
-            actions.Children.Add(openBtn);
             actions.Children.Add(delBtn);
             dock.Children.Add(actions);
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            info.Children.Add(new TextBlock { Text = item.Name, FontSize = 10.5, FontWeight = FontWeights.Medium, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 });
+            info.Children.Add(new TextBlock { Text = item.Name, FontSize = 10.5, FontWeight = FontWeights.Medium, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 178 });
             info.Children.Add(new TextBlock { Text = $"{item.Category.ToUpperInvariant()} · {FormatBytes(item.SizeBytes)}", FontSize = 9.5, Foreground = (Brush)new BrushConverter().ConvertFromString("#8E8E93")! });
             dock.Children.Add(info);
 

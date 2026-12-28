@@ -18,6 +18,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -30,6 +31,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.InputType
 import android.text.TextUtils
 import android.text.format.Formatter
 import android.util.TypedValue
@@ -37,17 +39,22 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -59,6 +66,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.mosaddaq.srmaster.capture.RecordingState
 import com.mosaddaq.srmaster.capture.ScreenRecordService
 import com.mosaddaq.srmaster.overlay.FloatingOverlayService
+import com.mosaddaq.srmaster.util.AppLogger
+import com.mosaddaq.srmaster.util.UpdateChecker
+import com.mosaddaq.srmaster.util.VideoTools
+import com.mosaddaq.srmaster.util.VideoTrimmer
 
 private data class MediaEntry(
     val uri: Uri,
@@ -74,12 +85,12 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_AUTO_START_RECORD = "auto_start_record"
     }
 
-    private val bgColor = Color.parseColor("#1E1E1F")
-    private val barColor = Color.parseColor("#19191B")
-    private val cardColor = Color.parseColor("#2A2A2C")
-    private val cardActiveColor = Color.parseColor("#1D2E3B")
-    private val borderColor = Color.parseColor("#3A3A3D")
-    private val dividerColor = Color.parseColor("#2C2C2E")
+    private var bgColor = Color.parseColor("#1E1E1F")
+    private var barColor = Color.parseColor("#19191B")
+    private var cardColor = Color.parseColor("#2A2A2C")
+    private var cardActiveColor = Color.parseColor("#1D2E3B")
+    private var borderColor = Color.parseColor("#3A3A3D")
+    private var dividerColor = Color.parseColor("#2C2C2E")
     private val accentBlue = Color.parseColor("#0EA5E9")
     private val recRed = Color.parseColor("#E1364A")
     private val recHalo = Color.parseColor("#38E1364A")
@@ -102,6 +113,10 @@ class MainActivity : AppCompatActivity() {
     private var pausePillView: LinearLayout? = null
     private var pausePillIcon: ImageView? = null
     private var pausePillText: TextView? = null
+    private var shotPreviewBar: LinearLayout? = null
+    private var shotPreviewThumb: ImageView? = null
+    private var shotPreviewLabel: TextView? = null
+    private var dismissedShotUri: String? = null
 
     private var screenCardLayout: LinearLayout? = null
     private var screenCardTitle: TextView? = null
@@ -171,11 +186,16 @@ class MainActivity : AppCompatActivity() {
                     putExtra(ScreenRecordService.EXTRA_FPS, getFps())
                     putExtra(ScreenRecordService.EXTRA_BITRATE, computeBitrate())
                     putExtra(ScreenRecordService.EXTRA_MIC, isMicEnabled() && hasPermission(Manifest.permission.RECORD_AUDIO))
+                    putExtra(ScreenRecordService.EXTRA_INTERNAL_AUDIO, isInternalAudioEnabled())
+                    putExtra(ScreenRecordService.EXTRA_MIC_VOL, getMicVolume())
+                    putExtra(ScreenRecordService.EXTRA_INTERNAL_VOL, getInternalVolume())
                     putExtra(ScreenRecordService.EXTRA_REGION_MODE, getRegionMode())
                     putExtra(ScreenRecordService.EXTRA_MANUAL_LEFT, prefs.getFloat("manual_left", 0.08f))
                     putExtra(ScreenRecordService.EXTRA_MANUAL_TOP, prefs.getFloat("manual_top", 0.15f))
                     putExtra(ScreenRecordService.EXTRA_MANUAL_RIGHT, prefs.getFloat("manual_right", 0.92f))
                     putExtra(ScreenRecordService.EXTRA_MANUAL_BOTTOM, prefs.getFloat("manual_bottom", 0.85f))
+                    putExtra(ScreenRecordService.EXTRA_AUTO_STOP_MIN, getAutoStopMin())
+                    putExtra(ScreenRecordService.EXTRA_FILE_PREFIX, getFilePrefix())
                 }
                 ContextCompat.startForegroundService(this, intent)
                 moveTaskToBack(true)
@@ -190,23 +210,60 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val cameraPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                if (Settings.canDrawOverlays(this)) {
+                    FloatingOverlayService.toggleFacecam(this)
+                } else {
+                    openDrawTools()
+                }
+            } else {
+                Toast.makeText(this, "Camera permission is required for Facecam PiP", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+    private fun applyThemePalette() {
+        if (isTransparentTheme()) {
+            bgColor = Color.parseColor("#16181F")
+            barColor = Color.parseColor("#CC14171F")
+            cardColor = Color.parseColor("#881F232E")
+            cardActiveColor = Color.parseColor("#991D2E3B")
+            borderColor = Color.parseColor("#44FFFFFF")
+            dividerColor = Color.parseColor("#2AFFFFFF")
+        } else {
+            bgColor = Color.parseColor("#1E1E1F")
+            barColor = Color.parseColor("#19191B")
+            cardColor = Color.parseColor("#2A2A2C")
+            cardActiveColor = Color.parseColor("#1D2E3B")
+            borderColor = Color.parseColor("#3A3A3D")
+            dividerColor = Color.parseColor("#2C2C2E")
+        }
+        window.statusBarColor = barColor
+        window.navigationBarColor = barColor
+        rootFrame?.setBackgroundColor(bgColor)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("sr_master_prefs", MODE_PRIVATE)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = barColor
-        window.navigationBarColor = barColor
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
 
-        val frame = FrameLayout(this).apply { setBackgroundColor(bgColor) }
+        val frame = FrameLayout(this)
         rootFrame = frame
+        applyThemePalette()
         setContentView(frame)
         buildSimpleUi()
         handleAutoStartIntent(intent)
+        val cleanupDays = getAutoCleanupDays()
+        if (cleanupDays > 0) {
+            Thread { VideoTools.cleanupOldCaptures(applicationContext, cleanupDays) }.start()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -366,12 +423,85 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(body)
+        root.addView(buildPostScreenshotBar())
         root.addView(horizontalDivider(dividerColor))
         root.addView(buildFooterBar())
 
         frame.addView(root)
         ViewCompat.requestApplyInsets(root)
         refreshDynamicState()
+    }
+
+    private fun buildPostScreenshotBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(8), dp(8))
+            background = roundedCardBg(cardColor, accentBlue, 12)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                bottomMargin = dp(10)
+            }
+            visibility = View.GONE
+        }
+
+        val thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundedCardBg(barColor, borderColor, 8)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
+        }
+        shotPreviewThumb = thumb
+        bar.addView(thumb)
+
+        val label = TextView(this).apply {
+            text = "Screenshot saved"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textPrimary)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        shotPreviewLabel = label
+        bar.addView(label)
+
+        bar.addView(smallIconBtn(R.drawable.ic_draw, accentBlue) {
+            RecordingState.lastShotUri?.let { showScreenshotEditorDialog(Uri.parse(it)) }
+        })
+        bar.addView(smallIconBtn(R.drawable.ic_share, textPrimary) {
+            RecordingState.lastShotUri?.let {
+                val uri = Uri.parse(it)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(share, "Share screenshot"))
+            }
+        })
+        bar.addView(smallIconBtn(R.drawable.ic_delete, recRed) {
+            val uriStr = RecordingState.lastShotUri ?: return@smallIconBtn
+            try {
+                contentResolver.delete(Uri.parse(uriStr), null, null)
+                RecordingState.lastShotUri = null
+                refreshDynamicState()
+                Toast.makeText(this, "Screenshot deleted", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Could not delete screenshot", Toast.LENGTH_SHORT).show()
+            }
+        })
+        bar.addView(smallIconBtn(R.drawable.ic_close, textMuted) {
+            dismissedShotUri = RecordingState.lastShotUri
+            bar.visibility = View.GONE
+        })
+
+        shotPreviewBar = bar
+        return bar
     }
 
     private fun buildHeaderBar(): LinearLayout = LinearLayout(this).apply {
@@ -651,6 +781,21 @@ class MainActivity : AppCompatActivity() {
         toolsCardSub?.setTextColor(if (overlayGranted) textMuted else pauseAmber)
         toolsCardLayout?.background = roundedCardBg(cardColor, borderColor, 16)
 
+        val lastUriStr = RecordingState.lastShotUri
+        if (!lastUriStr.isNullOrEmpty() && lastUriStr != dismissedShotUri) {
+            shotPreviewBar?.visibility = View.VISIBLE
+            shotPreviewLabel?.text = RecordingState.lastSavedName.ifBlank { "Screenshot saved" }
+            try {
+                val bmp = contentResolver.openInputStream(Uri.parse(lastUriStr))?.use {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+                if (bmp != null) shotPreviewThumb?.setImageBitmap(bmp)
+            } catch (_: Exception) {}
+        } else {
+            shotPreviewBar?.visibility = View.GONE
+        }
+
         if (countdownRemaining > 0) {
             recLabelText?.text = countdownRemaining.toString()
             recInnerCircle?.background = GradientDrawable().apply {
@@ -854,6 +999,7 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
                 RecordingState.lastSavedName = fileName
+                RecordingState.lastShotUri = uri.toString()
                 RecordingState.statusMessage = if (copied) "Copied & saved $fileName" else "Saved $fileName"
                 Toast.makeText(
                     this,
@@ -1296,13 +1442,53 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSettingsDialog() {
         var dlg: AlertDialog? = null
-        val container = LinearLayout(this).apply {
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(16))
+            setPadding(dp(18), dp(14), dp(18), dp(14))
             background = roundedCardBg(barColor, borderColor, 16)
         }
+        outer.addView(dialogTitle("Settings"))
 
-        container.addView(dialogTitle("Settings"))
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.62f).toInt().coerceAtLeast(dp(280))
+            )
+            addView(container)
+        }
+        outer.addView(scroll)
+
+        // Presets
+        container.addView(settingLabel("Quick Presets"))
+        val presetOptions = listOf("Tutorial", "Compact", "Silent")
+        container.addView(buildChipRow(presetOptions, "") { picked ->
+            val edit = prefs.edit()
+            when (picked) {
+                "Tutorial" -> edit.putString("resolution", "1080p").putInt("fps", 30).putString("quality", "HD Eco").putBoolean("mic", true).putInt("countdown", 3)
+                "Compact" -> edit.putString("resolution", "720p").putInt("fps", 24).putString("quality", "Small").putBoolean("mic", true).putInt("countdown", 0)
+                "Silent" -> edit.putString("resolution", "1080p").putInt("fps", 30).putString("quality", "HD Eco").putBoolean("mic", false).putInt("countdown", 3)
+            }
+            edit.apply()
+            Toast.makeText(this, "$picked preset applied", Toast.LENGTH_SHORT).show()
+            dlg?.dismiss()
+            refreshDynamicState()
+        })
+
+        // Appearance
+        container.addView(settingLabel("Appearance"))
+        val themeOptions = listOf("Transparent Glass", "Solid Dark")
+        val curTheme = if (isTransparentTheme()) "Transparent Glass" else "Solid Dark"
+        container.addView(buildChipRow(themeOptions, curTheme) { picked ->
+            val useGlass = picked == "Transparent Glass"
+            prefs.edit().putBoolean("transparent_theme", useGlass).apply()
+            applyThemePalette()
+            FloatingOverlayService.notifyThemeChanged(this)
+            dlg?.dismiss()
+            buildSimpleUi()
+        })
 
         val regionOptions = listOf("Full Screen", "Select Manual")
         val activeRegionLabel = if (getRegionMode() == "manual") "Select Manual" else "Full Screen"
@@ -1343,43 +1529,226 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putInt("countdown", picked.removeSuffix("s").toInt()).apply()
         })
 
-        val overlayRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = roundedCardBg(cardColor, borderColor, 12)
+        // Internal Audio + Mix Balance
+        val internalSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        container.addView(settingLabel(if (internalSupported) "Internal Audio (Mix with Mic)" else "Internal Audio (Requires Android 10+)"))
+        val intChoices = listOf("Off", "On")
+        val curInt = if (isInternalAudioEnabled() && internalSupported) "On" else "Off"
+        container.addView(buildChipRow(intChoices, curInt) { picked ->
+            if (!internalSupported && picked == "On") {
+                Toast.makeText(this, "Internal audio requires Android 10 or newer", Toast.LENGTH_SHORT).show()
+                return@buildChipRow
+            }
+            prefs.edit().putBoolean("internal_audio", picked == "On").apply()
+        })
+
+        if (internalSupported) {
+            val micVolLabel = settingLabel("Mic Volume: ${(getMicVolume() * 100).roundToInt()}%")
+            container.addView(micVolLabel)
+            container.addView(SeekBar(this).apply {
+                max = 150
+                progress = (getMicVolume() * 100).roundToInt().coerceIn(0, 150)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        micVolLabel.text = "Mic Volume: $p%"
+                        if (fromUser) prefs.edit().putFloat("mic_volume", p / 100f).apply()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
+
+            val intVolLabel = settingLabel("Internal Volume: ${(getInternalVolume() * 100).roundToInt()}%")
+            container.addView(intVolLabel)
+            container.addView(SeekBar(this).apply {
+                max = 150
+                progress = (getInternalVolume() * 100).roundToInt().coerceIn(0, 150)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        intVolLabel.text = "Internal Volume: $p%"
+                        if (fromUser) prefs.edit().putFloat("internal_volume", p / 100f).apply()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            })
+        }
+
+        // Facecam PiP toggle
+        val facecamRow = makeSettingActionRow("Facecam PiP Overlay", if (hasPermission(Manifest.permission.CAMERA)) "Toggle" else "Grant") {
+            dlg?.dismiss()
+            if (!hasPermission(Manifest.permission.CAMERA)) {
+                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+            } else if (!Settings.canDrawOverlays(this)) {
+                openDrawTools()
+            } else {
+                FloatingOverlayService.toggleFacecam(this)
+            }
+        }
+        container.addView(facecamRow)
+
+        val granted = Settings.canDrawOverlays(this)
+        container.addView(makeSettingActionRow("Floating Draw Tools", if (granted) "Allowed" else "Grant", if (granted) accentBlue else pauseAmber) {
+            dlg?.dismiss()
+            openDrawTools()
+        })
+
+        // GitHub Updates
+        container.addView(settingLabel("GitHub Updates (owner/repo)").apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
+            ).apply { topMargin = dp(12); bottomMargin = dp(4) }
+        })
+        val repoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val repoInput = EditText(this).apply {
+            setText(getUpdateRepo())
+            hint = "owner/repo"
+            setHintTextColor(textMuted)
+            setTextColor(textPrimary)
+            textSize = 12.5f
+            isSingleLine = true
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundedCardBg(cardColor, borderColor, 10)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val checkBtn = TextView(this).apply {
+            text = "Check"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = roundedCardBg(accentBlue, accentBlue, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
             setOnClickListener {
-                dlg?.dismiss()
-                openDrawTools()
+                val repo = repoInput.text.toString().trim()
+                prefs.edit().putString("update_repo", repo).apply()
+                text = "..."
+                Thread {
+                    val res = UpdateChecker.checkLatest(repo)
+                    runOnUiThread {
+                        text = "Check"
+                        val b = AlertDialog.Builder(this@MainActivity)
+                            .setTitle("SR Master Updates")
+                            .setMessage(res.message)
+                            .setPositiveButton("OK", null)
+                        if (res.updateAvailable && res.releaseUrl.isNotBlank()) {
+                            b.setNeutralButton("Open Release") { _, _ ->
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(res.releaseUrl)))
+                            }
+                        }
+                        b.show()
+                    }
+                }.start()
             }
         }
-        val granted = Settings.canDrawOverlays(this)
-        overlayRow.addView(TextView(this).apply {
-            text = "Floating Draw Tools"
+        repoRow.addView(repoInput)
+        repoRow.addView(checkBtn)
+        container.addView(repoRow)
+
+        // Auto-Stop Duration
+        val autoStopOptions = listOf("Off", "5m", "15m", "30m", "60m")
+        val curStopLabel = if (getAutoStopMin() <= 0) "Off" else "${getAutoStopMin()}m"
+        container.addView(settingLabel("Auto-Stop Recording").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12); bottomMargin = dp(4) }
+        })
+        container.addView(buildChipRow(autoStopOptions, curStopLabel) { picked ->
+            val mins = if (picked == "Off") 0 else picked.removeSuffix("m").toIntOrNull() ?: 0
+            prefs.edit().putInt("auto_stop_min", mins).apply()
+        })
+
+        // Auto-Delete Old Captures
+        val cleanupOptions = listOf("Off", "7d", "14d", "30d")
+        val curCleanLabel = if (getAutoCleanupDays() <= 0) "Off" else "${getAutoCleanupDays()}d"
+        container.addView(settingLabel("Auto-Delete Old Captures"))
+        container.addView(buildChipRow(cleanupOptions, curCleanLabel) { picked ->
+            val days = if (picked == "Off") 0 else picked.removeSuffix("d").toIntOrNull() ?: 0
+            prefs.edit().putInt("auto_cleanup_days", days).apply()
+        })
+
+        // Custom Filename Prefix
+        container.addView(settingLabel("Filename Prefix"))
+        val prefixInput = EditText(this).apply {
+            setText(getFilePrefix())
+            hint = "SR_Master"
+            setHintTextColor(textMuted)
+            setTextColor(textPrimary)
+            textSize = 12.5f
+            isSingleLine = true
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundedCardBg(cardColor, borderColor, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(6) }
+        }
+        container.addView(prefixInput)
+
+        // Export Diagnostic Log
+        container.addView(makeSettingActionRow("Export Diagnostic Log", "Share") {
+            val file = AppLogger.exportReport(this)
+            val text = try { file.readText().take(8000) } catch (_: Exception) { "Diagnostic file saved: ${file.name}" }
+            Toast.makeText(this, "Saved: ${file.name}", Toast.LENGTH_SHORT).show()
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "SR Master Android Diagnostic Log")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(send, "Share Diagnostic Log"))
+        })
+
+        outer.addView(dialogDoneButton {
+            prefs.edit()
+                .putString("update_repo", repoInput.text.toString().trim())
+                .putString("file_prefix", prefixInput.text.toString().trim())
+                .apply()
+            dlg?.dismiss()
+        })
+
+        dlg = AlertDialog.Builder(this)
+            .setView(outer)
+            .create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+    }
+
+    private fun makeSettingActionRow(
+        title: String,
+        badge: String,
+        badgeColor: Int = accentBlue,
+        onClick: () -> Unit
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        background = roundedCardBg(cardColor, borderColor, 12)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) }
+        setOnClickListener { onClick() }
+        addView(TextView(this@MainActivity).apply {
+            text = title
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textPrimary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        overlayRow.addView(TextView(this).apply {
-            text = if (granted) "Allowed" else "Grant"
+        addView(TextView(this@MainActivity).apply {
+            text = badge
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (granted) accentBlue else pauseAmber)
+            setTextColor(badgeColor)
         })
-        container.addView(overlayRow)
-
-        container.addView(dialogDoneButton { dlg?.dismiss() })
-
-        dlg = AlertDialog.Builder(this)
-            .setView(container)
-            .create()
-        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dlg.show()
     }
 
     private fun showLibraryDialog() {
@@ -1421,6 +1790,21 @@ class MainActivity : AppCompatActivity() {
         tabs.addView(shotTab)
         root.addView(tabs)
 
+        val mergeBtn = TextView(this).apply {
+            text = "Merge Clips"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = roundedCardBg(Color.parseColor("#00A88F"), Color.parseColor("#00A88F"), 10)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        root.addView(mergeBtn)
+
         val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1436,9 +1820,41 @@ class MainActivity : AppCompatActivity() {
             vidTab.setTextColor(if (showingVideos) Color.WHITE else textMuted)
             shotTab.background = roundedCardBg(if (!showingVideos) accentBlue else cardColor, if (!showingVideos) accentBlue else borderColor, 10)
             shotTab.setTextColor(if (!showingVideos) Color.WHITE else textMuted)
+            mergeBtn.visibility = if (showingVideos) View.VISIBLE else View.GONE
 
             listContainer.removeAllViews()
             val items = if (showingVideos) queryVideos() else queryScreenshots()
+            mergeBtn.setOnClickListener {
+                val videos = queryVideos()
+                if (videos.size < 2) {
+                    Toast.makeText(this, "Need at least 2 videos to merge", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val labels = videos.map { "${it.name} (${formatDuration(it.durationMs / 1000L)})" }.toTypedArray()
+                val checked = BooleanArray(videos.size)
+                AlertDialog.Builder(this)
+                    .setTitle("Select Clips to Merge")
+                    .setMultiChoiceItems(labels, checked) { _, idx, isChecked ->
+                        checked[idx] = isChecked
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Merge") { _, _ ->
+                        val pickedUris = videos.filterIndexed { i, _ -> checked[i] }.map { it.uri }
+                        if (pickedUris.size < 2) {
+                            Toast.makeText(this, "Select at least 2 videos", Toast.LENGTH_SHORT).show()
+                            return@setPositiveButton
+                        }
+                        Toast.makeText(this, "Merging ${pickedUris.size} clips...", Toast.LENGTH_SHORT).show()
+                        Thread {
+                            val (ok, msg) = VideoTools.mergeToGallery(this, pickedUris)
+                            runOnUiThread {
+                                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                                if (ok) renderList()
+                            }
+                        }.start()
+                    }
+                    .show()
+            }
             if (items.isEmpty()) {
                 listContainer.addView(TextView(this).apply {
                     text = if (showingVideos) "No recordings yet" else "No screenshots yet"
@@ -1487,6 +1903,27 @@ class MainActivity : AppCompatActivity() {
                 })
                 row.addView(info)
 
+                if (entry.isVideo) {
+                    row.addView(TextView(this).apply {
+                        text = "Trim"
+                        textSize = 11f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.WHITE)
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
+                        background = roundedCardBg(Color.parseColor("#00A88F"), Color.parseColor("#00A88F"), 8)
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(4) }
+                        setOnClickListener {
+                            showVideoTrimDialog(entry) { renderList() }
+                        }
+                    })
+                } else {
+                    row.addView(smallIconBtn(R.drawable.ic_draw, Color.parseColor("#00C9A7")) {
+                        showScreenshotEditorDialog(entry.uri)
+                    })
+                }
                 row.addView(smallIconBtn(R.drawable.ic_share, accentBlue) { shareMedia(entry) })
                 row.addView(smallIconBtn(R.drawable.ic_delete, recRed) {
                     confirmDelete(entry) { renderList() }
@@ -1763,6 +2200,424 @@ class MainActivity : AppCompatActivity() {
     }
     private fun getCountdown(): Int = prefs.getInt("countdown", 3)
     private fun isMicEnabled(): Boolean = prefs.getBoolean("mic", true)
+    private fun isTransparentTheme(): Boolean = prefs.getBoolean("transparent_theme", true)
+    private fun isInternalAudioEnabled(): Boolean = prefs.getBoolean("internal_audio", false)
+    private fun getMicVolume(): Float = prefs.getFloat("mic_volume", 1.0f).coerceIn(0f, 1.5f)
+    private fun getInternalVolume(): Float = prefs.getFloat("internal_volume", 1.0f).coerceIn(0f, 1.5f)
+    private fun getUpdateRepo(): String = prefs.getString("update_repo", "") ?: ""
+    private fun getAutoStopMin(): Int = prefs.getInt("auto_stop_min", 0).coerceIn(0, 240)
+    private fun getAutoCleanupDays(): Int = prefs.getInt("auto_cleanup_days", 0).coerceIn(0, 365)
+    private fun getFilePrefix(): String = (prefs.getString("file_prefix", "") ?: "").trim()
+
+    private fun showVideoTrimDialog(entry: MediaEntry, onTrimmed: () -> Unit) {
+        val totalSec = (entry.durationMs / 1000L).coerceAtLeast(2L)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(10))
+        }
+        val startInput = EditText(this).apply {
+            hint = "Start (sec)"
+            setText("0")
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val endInput = EditText(this).apply {
+            hint = "End (sec)"
+            setText(totalSec.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        root.addView(TextView(this).apply {
+            text = "Trim ${entry.name}\nDuration: ${formatDuration(totalSec)}"
+            textSize = 12f
+            setPadding(0, 0, 0, dp(8))
+        })
+        root.addView(startInput)
+        root.addView(endInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Quick Trim Video")
+            .setView(root)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Trim") { _, _ ->
+                val s = startInput.text.toString().toDoubleOrNull() ?: 0.0
+                val e = endInput.text.toString().toDoubleOrNull() ?: totalSec.toDouble()
+                Toast.makeText(this, "Trimming video...", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val (ok, msg) = VideoTrimmer.trimToGallery(
+                        this,
+                        entry.uri,
+                        (s * 1000.0).toLong(),
+                        (e * 1000.0).toLong()
+                    )
+                    runOnUiThread {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        if (ok) onTrimmed()
+                    }
+                }.start()
+            }
+            .show()
+    }
+
+    private fun showScreenshotEditorDialog(srcUri: Uri) {
+        val loaded = try {
+            contentResolver.openInputStream(srcUri)?.use { BitmapFactory.decodeStream(it) }
+        } catch (_: Exception) { null }
+        if (loaded == null) {
+            Toast.makeText(this, "Could not open screenshot", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mutable = loaded.copy(Bitmap.Config.ARGB_8888, true)
+        if (mutable !== loaded && !loaded.isRecycled) loaded.recycle()
+
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val drawCanvasView = SimpleAnnotateView(this, mutable)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#111318"))
+        }
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(barColor)
+            setPadding(dp(10), dp(12), dp(10), dp(10))
+        }
+
+        listOf("#FF3B4E", "#0EA5E9", "#FACC15", "#22C55E").forEach { hex ->
+            bar.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(hex))
+                    setStroke(dp(1), Color.WHITE)
+                }
+                setOnClickListener { drawCanvasView.strokeColor = Color.parseColor(hex) }
+            })
+        }
+        bar.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
+        bar.addView(TextView(this).apply {
+            text = "Undo"
+            setTextColor(textPrimary)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { drawCanvasView.undo() }
+        })
+        bar.addView(TextView(this).apply {
+            text = "Save"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = roundedCardBg(accentBlue, accentBlue, 8)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+            setOnClickListener {
+                val outBmp = drawCanvasView.renderToBitmap()
+                val fileName = "SR_Shot_Edit_${System.currentTimeMillis()}.png"
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SRMaster")
+                    }
+                }
+                val outUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                if (outUri != null) {
+                    contentResolver.openOutputStream(outUri)?.use { out ->
+                        outBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    RecordingState.lastSavedName = fileName
+                    RecordingState.lastShotUri = outUri.toString()
+                    dismissedShotUri = null
+                    Toast.makeText(this@MainActivity, "Edited screenshot saved", Toast.LENGTH_SHORT).show()
+                    refreshDynamicState()
+                }
+                if (!outBmp.isRecycled) outBmp.recycle()
+                dialog.dismiss()
+            }
+        })
+        bar.addView(TextView(this).apply {
+            text = "Close"
+            setTextColor(textMuted)
+            textSize = 12f
+            setPadding(dp(10), dp(6), dp(6), dp(6))
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        val toolBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#1A1C22"))
+            setPadding(dp(10), dp(6), dp(10), dp(8))
+        }
+        val toolChips = mutableMapOf<String, TextView>()
+        val toolNames = listOf("Pen", "Arrow", "Rect", "Text", "Blur")
+        fun selectTool(name: String) {
+            drawCanvasView.activeTool = name
+            toolChips.forEach { (k, v) ->
+                val active = k == name
+                v.background = roundedCardBg(if (active) accentBlue else cardColor, if (active) accentBlue else borderColor, 8)
+                v.setTextColor(if (active) Color.WHITE else textMuted)
+            }
+        }
+        toolNames.forEach { name ->
+            val chip = TextView(this).apply {
+                text = name
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = if (name != toolNames.last()) dp(6) else 0
+                }
+                setOnClickListener { selectTool(name) }
+            }
+            toolChips[name] = chip
+            toolBar.addView(chip)
+        }
+        selectTool("Pen")
+
+        drawCanvasView.onRequestText = { x, y ->
+            val input = EditText(this).apply {
+                hint = "Enter label..."
+                isSingleLine = true
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Add Text")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Add") { _, _ ->
+                    val txt = input.text.toString().trim()
+                    if (txt.isNotEmpty()) drawCanvasView.addTextItem(x, y, txt)
+                }
+                .show()
+        }
+
+        container.addView(bar)
+        container.addView(toolBar)
+        container.addView(drawCanvasView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        dialog.setContentView(container)
+        dialog.show()
+    }
+
+    private sealed class AnnotateItem {
+        data class Stroke(val path: Path, val color: Int) : AnnotateItem()
+        data class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val color: Int) : AnnotateItem()
+        data class RectBox(val rect: RectF, val color: Int) : AnnotateItem()
+        data class TextLabel(val x: Float, val y: Float, val text: String, val color: Int) : AnnotateItem()
+        data class BlurBlock(val rect: RectF) : AnnotateItem()
+    }
+
+    private class SimpleAnnotateView(context: Context, private val baseBmp: Bitmap) : View(context) {
+        var strokeColor: Int = Color.parseColor("#FF3B4E")
+        var activeTool: String = "Pen"
+        var onRequestText: ((Float, Float) -> Unit)? = null
+
+        private val items = mutableListOf<AnnotateItem>()
+        private var currentPath: Path? = null
+        private var dragStartX = 0f
+        private var dragStartY = 0f
+        private var dragCurX = 0f
+        private var dragCurY = 0f
+        private var isDragging = false
+        private val imageRect = RectF()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 40f
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(4f, 0f, 2f, Color.BLACK)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            val scale = min(w.toFloat() / baseBmp.width.coerceAtLeast(1), h.toFloat() / baseBmp.height.coerceAtLeast(1))
+            val dw = baseBmp.width * scale
+            val dh = baseBmp.height * scale
+            imageRect.set((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawBitmap(baseBmp, null, imageRect, null)
+            items.forEach { drawItem(canvas, it, isExport = false) }
+            if (isDragging) {
+                when (activeTool) {
+                    "Pen" -> currentPath?.let {
+                        paint.color = strokeColor
+                        canvas.drawPath(it, paint)
+                    }
+                    "Arrow" -> drawArrow(canvas, dragStartX, dragStartY, dragCurX, dragCurY, strokeColor)
+                    "Rect" -> {
+                        paint.color = strokeColor
+                        canvas.drawRect(makeRect(dragStartX, dragStartY, dragCurX, dragCurY), paint)
+                    }
+                    "Blur" -> {
+                        val r = makeRect(dragStartX, dragStartY, dragCurX, dragCurY)
+                        drawMosaic(canvas, r, isExport = false)
+                        paint.color = Color.WHITE
+                        paint.strokeWidth = 2f
+                        canvas.drawRect(r, paint)
+                        paint.strokeWidth = 9f
+                    }
+                }
+            }
+        }
+
+        private fun drawItem(canvas: Canvas, item: AnnotateItem, isExport: Boolean) {
+            when (item) {
+                is AnnotateItem.Stroke -> {
+                    paint.color = item.color
+                    canvas.drawPath(item.path, paint)
+                }
+                is AnnotateItem.Arrow -> drawArrow(canvas, item.x1, item.y1, item.x2, item.y2, item.color)
+                is AnnotateItem.RectBox -> {
+                    paint.color = item.color
+                    canvas.drawRect(item.rect, paint)
+                }
+                is AnnotateItem.TextLabel -> {
+                    textPaint.color = item.color
+                    canvas.drawText(item.text, item.x, item.y, textPaint)
+                }
+                is AnnotateItem.BlurBlock -> drawMosaic(canvas, item.rect, isExport)
+            }
+        }
+
+        private fun drawArrow(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int) {
+            paint.color = color
+            canvas.drawLine(x1, y1, x2, y2, paint)
+            val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+            val headLen = 28.0
+            val p1x = (x2 - headLen * cos(angle - 0.52)).toFloat()
+            val p1y = (y2 - headLen * sin(angle - 0.52)).toFloat()
+            val p2x = (x2 - headLen * cos(angle + 0.52)).toFloat()
+            val p2y = (y2 - headLen * sin(angle + 0.52)).toFloat()
+            canvas.drawLine(x2, y2, p1x, p1y, paint)
+            canvas.drawLine(x2, y2, p2x, p2y, paint)
+        }
+
+        private fun drawMosaic(canvas: Canvas, viewRect: RectF, isExport: Boolean) {
+            val iw = imageRect.width().coerceAtLeast(1f)
+            val ih = imageRect.height().coerceAtLeast(1f)
+            val bw = baseBmp.width
+            val bh = baseBmp.height
+            val clipped = RectF(
+                max(viewRect.left, imageRect.left),
+                max(viewRect.top, imageRect.top),
+                min(viewRect.right, imageRect.right),
+                min(viewRect.bottom, imageRect.bottom)
+            )
+            if (clipped.width() < 4f || clipped.height() < 4f) return
+            val step = if (isExport) 18f else 18f
+            var y = clipped.top
+            while (y < clipped.bottom) {
+                var x = clipped.left
+                while (x < clipped.right) {
+                    val sampleX = (((x + step / 2f - imageRect.left) / iw) * bw).toInt().coerceIn(0, bw - 1)
+                    val sampleY = (((y + step / 2f - imageRect.top) / ih) * bh).toInt().coerceIn(0, bh - 1)
+                    fillPaint.color = baseBmp.getPixel(sampleX, sampleY)
+                    canvas.drawRect(x, y, min(x + step, clipped.right), min(y + step, clipped.bottom), fillPaint)
+                    x += step
+                }
+                y += step
+            }
+        }
+
+        private fun makeRect(x1: Float, y1: Float, x2: Float, y2: Float): RectF =
+            RectF(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = event.x
+                    dragStartY = event.y
+                    dragCurX = event.x
+                    dragCurY = event.y
+                    if (activeTool == "Text") {
+                        onRequestText?.invoke(event.x, event.y)
+                        return true
+                    }
+                    isDragging = true
+                    if (activeTool == "Pen") {
+                        currentPath = Path().apply { moveTo(event.x, event.y) }
+                    }
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    dragCurX = event.x
+                    dragCurY = event.y
+                    if (activeTool == "Pen") {
+                        currentPath?.lineTo(event.x, event.y)
+                    }
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        when (activeTool) {
+                            "Pen" -> currentPath?.let { items.add(AnnotateItem.Stroke(it, strokeColor)) }
+                            "Arrow" -> if (abs(dragCurX - dragStartX) > 6f || abs(dragCurY - dragStartY) > 6f) {
+                                items.add(AnnotateItem.Arrow(dragStartX, dragStartY, dragCurX, dragCurY, strokeColor))
+                            }
+                            "Rect" -> {
+                                val r = makeRect(dragStartX, dragStartY, dragCurX, dragCurY)
+                                if (r.width() > 6f && r.height() > 6f) items.add(AnnotateItem.RectBox(r, strokeColor))
+                            }
+                            "Blur" -> {
+                                val r = makeRect(dragStartX, dragStartY, dragCurX, dragCurY)
+                                if (r.width() > 6f && r.height() > 6f) items.add(AnnotateItem.BlurBlock(r))
+                            }
+                        }
+                    }
+                    isDragging = false
+                    currentPath = null
+                    invalidate()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        fun addTextItem(x: Float, y: Float, text: String) {
+            items.add(AnnotateItem.TextLabel(x, y, text, strokeColor))
+            invalidate()
+        }
+
+        fun undo() {
+            if (items.isNotEmpty()) {
+                items.removeAt(items.lastIndex)
+                invalidate()
+            }
+        }
+
+        fun renderToBitmap(): Bitmap {
+            val out = baseBmp.copy(Bitmap.Config.ARGB_8888, true)
+            val c = Canvas(out)
+            val sx = baseBmp.width.toFloat() / imageRect.width().coerceAtLeast(1f)
+            val sy = baseBmp.height.toFloat() / imageRect.height().coerceAtLeast(1f)
+            c.save()
+            c.scale(sx, sy)
+            c.translate(-imageRect.left, -imageRect.top)
+            items.forEach { drawItem(c, it, isExport = true) }
+            c.restore()
+            return out
+        }
+    }
 
     private fun computeRecordDimensions(): Pair<Int, Int> {
         val dm = resources.displayMetrics

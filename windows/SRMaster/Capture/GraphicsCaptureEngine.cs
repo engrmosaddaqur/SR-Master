@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NAudio.Wave;
+using SRMaster.Helpers;
 using SRMaster.Overlay;
 using Screen = System.Windows.Forms.Screen;
 
@@ -29,8 +30,17 @@ public sealed record RecordingOptions(
     int? RegionLeft = null,
     int? RegionTop = null,
     int? RegionWidth = null,
-    int? RegionHeight = null
+    int? RegionHeight = null,
+    int MicDeviceIndex = 0,
+    string EncoderPreference = "auto",
+    bool NoiseSuppression = false,
+    IntPtr TargetWindowHandle = default,
+    string FilePrefix = "SR_Master",
+    int MaxDurationSeconds = 0
 );
+
+public sealed record MonitorInfo(int Index, string Label, Rectangle Bounds, Rectangle WorkingArea);
+public sealed record AudioDeviceInfo(int Index, string Name);
 
 /// <summary>
 /// High-efficiency Windows screen capture engine:
@@ -54,6 +64,11 @@ public sealed class GraphicsCaptureEngine : IDisposable
     private string? _activeFfmpegPath;
     private int _activeAudioBitrateKbps = 96;
     private bool _activeAudioMonoOnly;
+    private bool _activeNoiseSuppression;
+    private int _activeMaxDurationSeconds;
+    private string _activeEncoder = "libx264";
+    private IntPtr _activeTargetWindow;
+    private static List<string>? _cachedEncoders;
     private bool _usedFfmpegForCurrent;
     private bool _isRecording;
     private bool _isPaused;
@@ -63,6 +78,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
 
     public event Action<TimeSpan>? TimerTick;
     public event Action<string>? StatusChanged;
+    public event Action? AutoStopRequested;
 
     public static string DefaultOutputDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "SRMaster");
@@ -74,7 +90,117 @@ public sealed class GraphicsCaptureEngine : IDisposable
     public bool IsPaused => _isPaused;
     public bool IsAudioOnly => _isAudioOnly;
     public string? LastSavedPath => _currentPrimaryPath;
+    public string ActiveEncoderName => _activeEncoder;
     public static bool IsHighEfficiencyMp4Available => FindFfmpegExecutable() != null;
+
+    public static List<string> GetAvailableEncoders()
+    {
+        if (_cachedEncoders != null) return _cachedEncoders;
+        var list = new List<string> { "libx264" };
+        var ffmpeg = FindFfmpegExecutable();
+        if (ffmpeg == null) return _cachedEncoders = list;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpeg,
+                Arguments = "-hide_banner -encoders",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var proc = Process.Start(psi);
+            if (proc != null)
+            {
+                string stdout = proc.StandardOutput.ReadToEnd();
+                proc.WaitForExit(5000);
+                if (stdout.Contains("h264_nvenc", StringComparison.OrdinalIgnoreCase)) list.Insert(0, "h264_nvenc");
+                if (stdout.Contains("h264_qsv", StringComparison.OrdinalIgnoreCase)) list.Insert(0, "h264_qsv");
+                if (stdout.Contains("h264_amf", StringComparison.OrdinalIgnoreCase)) list.Insert(0, "h264_amf");
+            }
+        }
+        catch { }
+        _cachedEncoders = list.Distinct().ToList();
+        return _cachedEncoders;
+    }
+
+    public static string ResolveEncoder(string preference)
+    {
+        var avail = GetAvailableEncoders();
+        return preference.ToLowerInvariant() switch
+        {
+            "nvenc" when avail.Contains("h264_nvenc") => "h264_nvenc",
+            "qsv" when avail.Contains("h264_qsv") => "h264_qsv",
+            "amf" when avail.Contains("h264_amf") => "h264_amf",
+            "cpu" => "libx264",
+            _ => avail.Contains("h264_nvenc") ? "h264_nvenc"
+                : avail.Contains("h264_qsv") ? "h264_qsv"
+                : avail.Contains("h264_amf") ? "h264_amf"
+                : "libx264"
+        };
+    }
+
+    private static string SanitizePrefix(string? raw)
+    {
+        var s = string.IsNullOrWhiteSpace(raw) ? "SR_Master" : raw.Trim();
+        foreach (var ch in Path.GetInvalidFileNameChars())
+            s = s.Replace(ch, '_');
+        return string.IsNullOrWhiteSpace(s) ? "SR_Master" : s;
+    }
+
+    public static List<MonitorInfo> GetMonitors()
+    {
+        var list = new List<MonitorInfo>();
+        try
+        {
+            var screens = Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                var s = screens[i];
+                var primary = s.Primary ? " (Primary)" : "";
+                list.Add(new MonitorInfo(
+                    i,
+                    $"Display {i + 1}: {s.Bounds.Width}×{s.Bounds.Height}{primary}",
+                    s.Bounds,
+                    s.WorkingArea));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    public static List<AudioDeviceInfo> GetMicrophoneDevices()
+    {
+        var list = new List<AudioDeviceInfo>();
+        try
+        {
+            int count = WaveInEvent.DeviceCount;
+            for (int i = 0; i < count; i++)
+            {
+                var caps = WaveInEvent.GetCapabilities(i);
+                var name = string.IsNullOrWhiteSpace(caps.ProductName) ? $"Microphone {i + 1}" : caps.ProductName.Trim();
+                list.Add(new AudioDeviceInfo(i, name));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    public static bool HasSufficientDiskSpace(string directory, long minBytes = 150L * 1024 * 1024)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(directory));
+            if (string.IsNullOrWhiteSpace(root)) return true;
+            var di = new DriveInfo(root);
+            return di.IsReady ? di.AvailableFreeSpace >= minBytes : true;
+        }
+        catch
+        {
+            return true;
+        }
+    }
 
     public static string CaptureScreenshotPng(string? outputDirectory = null, Rectangle? region = null)
         => CaptureScreenshotWithBytes(outputDirectory, region).FilePath;
@@ -141,9 +267,21 @@ public sealed class GraphicsCaptureEngine : IDisposable
         if (_isRecording) return Task.CompletedTask;
         Directory.CreateDirectory(options.OutputDirectory);
 
+        if (!HasSufficientDiskSpace(options.OutputDirectory))
+        {
+            AppLogger.Warn("Low disk space prevented starting recording.");
+            throw new IOException("Low disk space (less than 150 MB free). Free up space before recording.");
+        }
+
         var timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        var prefix = SanitizePrefix(options.FilePrefix);
         _activeFfmpegPath = FindFfmpegExecutable();
         _usedFfmpegForCurrent = _activeFfmpegPath != null;
+        _activeEncoder = _usedFfmpegForCurrent ? ResolveEncoder(options.EncoderPreference) : "mjpeg_avi";
+        _activeNoiseSuppression = options.NoiseSuppression;
+        _activeMaxDurationSeconds = Math.Max(0, options.MaxDurationSeconds);
+        _activeTargetWindow = options.TargetWindowHandle;
+        AppLogger.Info($"Start recording ({options.Width}x{options.Height} @ {options.FrameRate}fps, enc={_activeEncoder}, ns={_activeNoiseSuppression}, mic={options.CaptureMicrophone}, sys={options.CaptureSystemAudio})");
         _activeAudioBitrateKbps = options.VideoBitrateBps <= 1_800_000 ? 64 : (options.VideoBitrateBps <= 4_500_000 ? 96 : 128);
         _activeAudioMonoOnly = options.CaptureMicrophone && !options.CaptureSystemAudio;
 
@@ -152,7 +290,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
         if (_usedFfmpegForCurrent)
         {
             Directory.CreateDirectory(workTempDir);
-            _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}.mp4");
+            _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"{prefix}_{timestamp}.mp4");
             _currentVideoTempPath = hasAudio
                 ? Path.Combine(workTempDir, $"sr_tmp_{timestamp}.mp4")
                 : _currentPrimaryPath;
@@ -166,7 +304,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
         else
         {
             // No muxer available — produce strictly one standalone AVI file with no sidecar WAV files
-            _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"SR_Master_{timestamp}.avi");
+            _currentPrimaryPath = Path.Combine(options.OutputDirectory, $"{prefix}_{timestamp}.avi");
             _currentVideoTempPath = _currentPrimaryPath;
             _currentMicPath = null;
             _currentSystemPath = null;
@@ -280,8 +418,11 @@ public sealed class GraphicsCaptureEngine : IDisposable
         {
             try
             {
+                int maxDev = WaveInEvent.DeviceCount;
+                int devIdx = (maxDev > 0) ? Math.Clamp(options.MicDeviceIndex, 0, maxDev - 1) : -1;
                 _micCapture = new WaveInEvent
                 {
+                    DeviceNumber = devIdx,
                     WaveFormat = new WaveFormat(48000, 16, 1)
                 };
                 _micWriter = new WaveFileWriter(_currentMicPath, _micCapture.WaveFormat);
@@ -367,7 +508,8 @@ public sealed class GraphicsCaptureEngine : IDisposable
                         _currentMicPath,
                         _currentPrimaryPath,
                         _activeAudioBitrateKbps,
-                        _activeAudioMonoOnly);
+                        _activeAudioMonoOnly,
+                        _activeNoiseSuppression);
 
                     if (muxed && File.Exists(_currentPrimaryPath))
                     {
@@ -417,6 +559,7 @@ public sealed class GraphicsCaptureEngine : IDisposable
             _currentVideoTempPath = null;
             _currentMicPath = null;
             _currentSystemPath = null;
+            AppLogger.Info(_currentPrimaryPath != null ? $"Recording saved: {_currentPrimaryPath}" : "Recording stopped with no output file.");
             StatusChanged?.Invoke(_currentPrimaryPath != null ? "Saved" : "Ready");
             return _currentPrimaryPath;
         }
@@ -429,7 +572,8 @@ public sealed class GraphicsCaptureEngine : IDisposable
         string? micWavPath,
         string outputMp4Path,
         int audioBitrateKbps,
-        bool monoOnly)
+        bool monoOnly,
+        bool noiseSuppression)
     {
         bool hasSys = !string.IsNullOrEmpty(sysWavPath) && File.Exists(sysWavPath);
         bool hasMic = !string.IsNullOrEmpty(micWavPath) && File.Exists(micWavPath);
@@ -439,18 +583,23 @@ public sealed class GraphicsCaptureEngine : IDisposable
         }
 
         string chFlag = monoOnly || (!hasSys && hasMic) ? "-ac 1" : "-ac 2";
+        string afChain = noiseSuppression ? "afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11" : "";
         string args;
         if (hasSys && hasMic)
         {
+            string mixFilter = noiseSuppression
+                ? $"[2:a]{afChain}[micf];[1:a][micf]amix=inputs=2:duration=longest:dropout_transition=0[a]"
+                : "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[a]";
             args = $"-hide_banner -loglevel error -y -i \"{videoPath}\" -i \"{sysWavPath}\" -i \"{micWavPath}\" " +
-                   $"-filter_complex \"[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0[a]\" " +
+                   $"-filter_complex \"{mixFilter}\" " +
                    $"-map 0:v:0 -map \"[a]\" -c:v copy -c:a aac {chFlag} -b:a {audioBitrateKbps}k -shortest -movflags +faststart \"{outputMp4Path}\"";
         }
         else
         {
             string audioPath = hasSys ? sysWavPath! : micWavPath!;
+            string afArg = (noiseSuppression && hasMic) ? $"-af \"{afChain}\" " : "";
             args = $"-hide_banner -loglevel error -y -i \"{videoPath}\" -i \"{audioPath}\" " +
-                   $"-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac {chFlag} -b:a {audioBitrateKbps}k -shortest -movflags +faststart \"{outputMp4Path}\"";
+                   $"-map 0:v:0 -map 1:a:0 -c:v copy {afArg}-c:a aac {chFlag} -b:a {audioBitrateKbps}k -shortest -movflags +faststart \"{outputMp4Path}\"";
         }
 
         try
@@ -574,18 +723,23 @@ public sealed class GraphicsCaptureEngine : IDisposable
         int rowBytes = outWidth * 4;
         var frameBuffer = new byte[rowBytes * outHeight];
 
+        string codecArgs = _activeEncoder switch
+        {
+            "h264_nvenc" => $"-c:v h264_nvenc -preset p4 -rc vbr -cq {crf} -maxrate {maxRateKbps}k -bufsize {bufSizeKbps}k -g {fps * 2} ",
+            "h264_qsv" => $"-c:v h264_qsv -preset veryfast -global_quality {crf} -maxrate {maxRateKbps}k -bufsize {bufSizeKbps}k -g {fps * 2} ",
+            "h264_amf" => $"-c:v h264_amf -quality balanced -rc cqp -qp_i {crf} -qp_p {crf} -g {fps * 2} ",
+            _ => $"-c:v libx264 -preset veryfast -profile:v high -level 4.1 -crf {crf} -maxrate {maxRateKbps}k -bufsize {bufSizeKbps}k " +
+                 $"-g {fps * 2} -keyint_min {fps} -bf 3 -sc_threshold 40 " +
+                 $"-x264-params \"ref=3:deblock=-1,-1:aq-mode=2:aq-strength=0.8\" "
+        };
+
         var psi = new ProcessStartInfo
         {
             FileName = ffmpegPath,
-            // H.264 High Profile + B-frames + adaptive AQ + BT.709 delivers razor-sharp HD
-            // at ~40-65% smaller file size than zerolatency encoding.
             Arguments =
                 $"-hide_banner -loglevel error -y " +
                 $"-f rawvideo -pix_fmt bgra -s {outWidth}x{outHeight} -r {fps} -i - " +
-                $"-c:v libx264 -preset veryfast -profile:v high -level 4.1 " +
-                $"-crf {crf} -maxrate {maxRateKbps}k -bufsize {bufSizeKbps}k " +
-                $"-g {fps * 2} -keyint_min {fps} -bf 3 -sc_threshold 40 " +
-                $"-x264-params \"ref=3:deblock=-1,-1:aq-mode=2:aq-strength=0.8\" " +
+                codecArgs +
                 $"-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 " +
                 $"-pix_fmt yuv420p -movflags +faststart \"{outputPath}\"",
             UseShellExecute = false,
@@ -631,7 +785,16 @@ public sealed class GraphicsCaptureEngine : IDisposable
                 {
                     try
                     {
-                        srcGfx.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Size(srcW, srcH), CopyPixelOperation.SourceCopy);
+                        int capX = bounds.Left;
+                        int capY = bounds.Top;
+                        if (_activeTargetWindow != IntPtr.Zero &&
+                            !WindowPickerDialog.IsIconic(_activeTargetWindow) &&
+                            WindowPickerDialog.GetWindowRect(_activeTargetWindow, out var wr))
+                        {
+                            capX = wr.Left;
+                            capY = wr.Top;
+                        }
+                        srcGfx.CopyFromScreen(capX, capY, 0, 0, new Size(srcW, srcH), CopyPixelOperation.SourceCopy);
                         consecutiveErrors = 0;
                     }
                     catch (Exception ex)
@@ -647,7 +810,14 @@ public sealed class GraphicsCaptureEngine : IDisposable
                     }
 
                     if (showCursor)
-                        DrawMouseCursor(srcGfx, bounds.Left, bounds.Top);
+                    {
+                        int ox = bounds.Left, oy = bounds.Top;
+                        if (_activeTargetWindow != IntPtr.Zero && WindowPickerDialog.GetWindowRect(_activeTargetWindow, out var cr))
+                        {
+                            ox = cr.Left; oy = cr.Top;
+                        }
+                        DrawMouseCursor(srcGfx, ox, oy);
+                    }
 
                     Bitmap target = srcBmp;
                     if (dstBmp != null && dstGfx != null)
@@ -688,6 +858,11 @@ public sealed class GraphicsCaptureEngine : IDisposable
 
                     activeElapsed += delta;
                     TimerTick?.Invoke(activeElapsed);
+                    if (_activeMaxDurationSeconds > 0 && activeElapsed.TotalSeconds >= _activeMaxDurationSeconds)
+                    {
+                        AutoStopRequested?.Invoke();
+                        break;
+                    }
                 }
 
                 var remaining = frameDelay - (wallClock.Elapsed - frameStart);

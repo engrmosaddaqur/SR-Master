@@ -107,6 +107,37 @@ export async function deleteMediaRecord(id: string): Promise<void> {
   });
 }
 
+export async function cleanupOldMedia(maxAgeDays: number): Promise<number> {
+  if (!Number.isFinite(maxAgeDays) || maxAgeDays <= 0) return 0;
+  const cutoff = Date.now() - maxAgeDays * 86_400_000;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    let deleted = 0;
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        const val = cursor.value as MediaRecordFull;
+        if (val.createdAt && val.createdAt < cutoff) {
+          cursor.delete();
+          deleted += 1;
+        }
+        cursor.continue();
+      }
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(deleted);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to clean up old media.'));
+    };
+  });
+}
+
 export async function getStorageSummary(items?: MediaRecordMeta[]): Promise<StorageSummary> {
   const records = items ?? (await listMediaMeta());
   let libraryBytes = 0;

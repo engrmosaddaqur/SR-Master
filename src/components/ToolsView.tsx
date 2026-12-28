@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Camera, Download, Film, Play, Scissors, Sliders, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, AudioLines, Camera, Download, Film, Layers, Play, Scissors, Sliders, Upload } from 'lucide-react';
 import {
   VIDEO_BITRATE_MAP,
   type AppSettings,
@@ -16,6 +16,7 @@ import {
   copyImageBlobToClipboard,
   generateAudioThumbnail,
   generateVideoThumbnail,
+  mergeVideoBlobs,
   processVideoExport,
 } from '../utils/mediaTools';
 
@@ -52,6 +53,7 @@ export function ToolsView({
   const [previewingCut, setPreviewingCut] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
   const [taskLabel, setTaskLabel] = useState<string>('');
+  const [mergeQueue, setMergeQueue] = useState<string[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -239,8 +241,86 @@ export function ToolsView({
     }
   };
 
+  const toggleMergeClip = (id: string) => {
+    setMergeQueue((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const moveMergeClip = (index: number, delta: number) => {
+    setMergeQueue((prev) => {
+      const next = [...prev];
+      const target = index + delta;
+      if (target < 0 || target >= next.length) return prev;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const handleMergeClips = async () => {
+    const validIds = mergeQueue.filter((id) => videoRecords.some((v) => v.id === id));
+    if (validIds.length < 2) {
+      onError('Select at least 2 videos to merge.');
+      return;
+    }
+    setProcessing(true);
+    setProgress(0);
+    setTaskLabel(`Merging ${validIds.length} clips…`);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const blobs: Blob[] = [];
+      for (const id of validIds) {
+        const rec = await getMediaRecord(id);
+        if (!rec) throw new Error('One of the selected clips could not be loaded.');
+        blobs.push(rec.blob);
+      }
+      const result = await mergeVideoBlobs({
+        clips: blobs,
+        targetQuality,
+        preferredFormat: settings.preferredFormat,
+        onProgress: (pct, idx, total) => {
+          setProgress(pct);
+          setTaskLabel(`Merging clip ${idx} of ${total}…`);
+        },
+        signal: controller.signal,
+      });
+      const thumb = await generateVideoThumbnail(result.blob, result.width, result.height);
+      const outName = `${settings.fileNamePrefix}_Merged_${validIds.length}clips`;
+      await onMediaSaved({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        kind: 'video',
+        name: outName,
+        mimeType: result.mimeType,
+        extension: result.extension,
+        size: result.blob.size,
+        duration: result.duration,
+        width: result.width,
+        height: result.height,
+        fps: 30,
+        hasAudio: true,
+        createdAt: Date.now(),
+        thumbnailDataUrl: thumb.thumbnail,
+        sourceLabel: `Merged ${validIds.length} clips`,
+        blob: result.blob,
+      });
+      setMergeQueue([]);
+      onNotice(`Merged ${validIds.length} clips into "${outName}.${result.extension}".`);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Merge cancelled.') {
+        onNotice('Video merge cancelled.');
+      } else {
+        onError(err instanceof Error ? err.message : 'Failed to merge selected videos.');
+      }
+    } finally {
+      abortRef.current = null;
+      setProcessing(false);
+      setTaskLabel('');
+      setProgress(0);
+    }
+  };
+
   const clipLen = Math.max(0, endSec - startSec) / playbackRate;
   const estBytes = Math.round(((VIDEO_BITRATE_MAP[targetQuality].bps + 128_000) / 8) * clipLen);
+  const validMergeIds = mergeQueue.filter((id) => videoRecords.some((v) => v.id === id));
 
   return (
     <>
@@ -555,6 +635,90 @@ export function ToolsView({
             )}
           </aside>
         </div>
+      )}
+
+      {/* Multi-Clip Video Merger */}
+      {videoRecords.length >= 2 && (
+        <section className="mt-6 rounded-2xl border border-slate-200 dark:border-[#3A3A3D] bg-white dark:bg-[#262629] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-[#F5F5F7] inline-flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#00A88F]" />
+                Multi-Clip Video Merger
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-[#9A9AA3] mt-0.5">
+                Pick 2 or more clips in order to stitch them into one continuous recording in your library.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={processing || validMergeIds.length < 2}
+              onClick={() => void handleMergeClips()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#00A88F] hover:bg-[#008F7A] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              {processing && taskLabel.startsWith('Merging')
+                ? `${taskLabel} (${progress}%)`
+                : `Merge Selected (${validMergeIds.length})`}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {videoRecords.map((rec) => {
+              const orderIdx = validMergeIds.indexOf(rec.id);
+              const selected = orderIdx >= 0;
+              return (
+                <div
+                  key={rec.id}
+                  className={`flex items-center gap-3 p-3 rounded-xl border transition-colors ${
+                    selected
+                      ? 'border-[#00A88F] bg-[#00A88F]/10'
+                      : 'border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236]'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={() => toggleMergeClip(rec.id)}
+                    aria-label={`Select ${rec.name} for merging`}
+                    className="w-4 h-4 accent-[#00A88F] shrink-0 cursor-pointer"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-slate-900 dark:text-[#F5F5F7] truncate">
+                      {selected ? `${orderIdx + 1}. ` : ''}
+                      {rec.name}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-[#9A9AA3] tabular-nums">
+                      {formatDuration(rec.duration)} · {formatBytes(rec.size)}
+                    </div>
+                  </div>
+                  {selected && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label="Move clip up"
+                        disabled={orderIdx === 0}
+                        onClick={() => moveMergeClip(orderIdx, -1)}
+                        className="p-1 rounded-md bg-white/70 dark:bg-[#262629] text-slate-700 dark:text-[#F5F5F7] disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Move clip down"
+                        disabled={orderIdx === validMergeIds.length - 1}
+                        onClick={() => moveMergeClip(orderIdx, 1)}
+                        className="p-1 rounded-md bg-white/70 dark:bg-[#262629] text-slate-700 dark:text-[#F5F5F7] disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
     </>
   );

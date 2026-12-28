@@ -449,3 +449,245 @@ export async function processVideoExport(options: {
       });
   });
 }
+
+export interface MergeVideosOptions {
+  clips: Blob[];
+  targetQuality: VideoQualityPreset;
+  preferredFormat: 'auto' | 'webm' | 'mp4';
+  onProgress?: (percent: number, clipIndex: number, totalClips: number) => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * Merges 2+ video Blobs sequentially into a single WebM/MP4 Blob via offscreen canvas + Web Audio.
+ */
+export async function mergeVideoBlobs({
+  clips,
+  targetQuality,
+  preferredFormat,
+  onProgress,
+  signal,
+}: MergeVideosOptions): Promise<{
+  blob: Blob;
+  mimeType: string;
+  extension: string;
+  width: number;
+  height: number;
+  duration: number;
+}> {
+  if (clips.length < 2) {
+    throw new Error('Select at least 2 videos to merge.');
+  }
+
+  const probe = async (blob: Blob): Promise<{ w: number; h: number; d: number }> =>
+    new Promise((resolve) => {
+      const v = document.createElement('video');
+      const u = URL.createObjectURL(blob);
+      v.muted = true;
+      v.preload = 'metadata';
+      const done = (w: number, h: number, d: number) => {
+        URL.revokeObjectURL(u);
+        v.removeAttribute('src');
+        v.load();
+        resolve({ w, h, d });
+      };
+      v.onloadedmetadata = () =>
+        done(v.videoWidth || 1280, v.videoHeight || 720, Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 1);
+      v.onerror = () => done(1280, 720, 1);
+      v.src = u;
+    });
+
+  const firstMeta = await probe(clips[0]);
+  const outW = Math.max(2, Math.round(firstMeta.w / 2) * 2);
+  const outH = Math.max(2, Math.round(firstMeta.h / 2) * 2);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, outW, outH);
+
+  const canvasStream = canvas.captureStream(30);
+  const AudioCtxCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  let audioCtx: AudioContext | null = null;
+  let dest: MediaStreamAudioDestinationNode | null = null;
+  if (AudioCtxCtor) {
+    try {
+      audioCtx = new AudioCtxCtor();
+      dest = audioCtx.createMediaStreamDestination();
+    } catch {
+      audioCtx = null;
+      dest = null;
+    }
+  }
+
+  const tracks = [...canvasStream.getVideoTracks()];
+  if (dest) tracks.push(...dest.stream.getAudioTracks());
+  const outStream = new MediaStream(tracks);
+  const codec = selectVideoCodec(preferredFormat);
+  const opts: MediaRecorderOptions = {
+    videoBitsPerSecond: VIDEO_BITRATE_MAP[targetQuality].bps,
+    audioBitsPerSecond: 128_000,
+  };
+  if (codec.mimeType) opts.mimeType = codec.mimeType;
+
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(outStream, opts);
+  } catch {
+    recorder = new MediaRecorder(outStream);
+  }
+
+  const chunks: Blob[] = [];
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  let aborted = false;
+  const onAbort = () => {
+    aborted = true;
+    try {
+      if (recorder.state !== 'inactive') recorder.stop();
+    } catch {
+      // ignore
+    }
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  const stopPromise = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => {
+      if (aborted) reject(new Error('Merge cancelled.'));
+      else resolve(new Blob(chunks, { type: recorder.mimeType || codec.mimeType || 'video/webm' }));
+    };
+    recorder.onerror = () => reject(new Error('Encoder error during video merge.'));
+  });
+
+  recorder.start(250);
+  let totalDuration = 0;
+
+  try {
+    for (let i = 0; i < clips.length; i += 1) {
+      if (aborted) throw new Error('Merge cancelled.');
+      onProgress?.(Math.round((i / clips.length) * 100), i + 1, clips.length);
+
+      await new Promise<void>((resolve, reject) => {
+        const video = document.createElement('video');
+        const url = URL.createObjectURL(clips[i]);
+        video.playsInline = true;
+        video.preload = 'auto';
+        video.muted = false;
+        video.volume = 1;
+        let rafId = 0;
+        let sourceNode: MediaElementAudioSourceNode | null = null;
+
+        const clean = () => {
+          cancelAnimationFrame(rafId);
+          try {
+            sourceNode?.disconnect();
+          } catch {
+            // ignore
+          }
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+          URL.revokeObjectURL(url);
+        };
+
+        const checkAbort = () => {
+          if (aborted) {
+            clean();
+            reject(new Error('Merge cancelled.'));
+            return true;
+          }
+          return false;
+        };
+
+        video.onended = () => {
+          totalDuration += Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+          clean();
+          resolve();
+        };
+        video.onerror = () => {
+          clean();
+          reject(new Error(`Could not decode clip #${i + 1}.`));
+        };
+
+        const render = () => {
+          if (checkAbort()) return;
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, outW, outH);
+          const vw = video.videoWidth || outW;
+          const vh = video.videoHeight || outH;
+          const scale = Math.min(outW / vw, outH / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          ctx.drawImage(video, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            const clipPct = Math.min(1, video.currentTime / video.duration);
+            const overall = Math.round(((i + clipPct) / clips.length) * 98);
+            onProgress?.(overall, i + 1, clips.length);
+          }
+          if (!video.ended && !video.paused) {
+            rafId = requestAnimationFrame(render);
+          }
+        };
+
+        video.src = url;
+        video.oncanplay = () => {
+          video.oncanplay = null;
+          if (checkAbort()) return;
+          if (audioCtx && dest) {
+            try {
+              if (audioCtx.state === 'suspended') void audioCtx.resume();
+              sourceNode = audioCtx.createMediaElementSource(video);
+              sourceNode.connect(dest);
+            } catch {
+              video.muted = true;
+            }
+          } else {
+            video.muted = true;
+          }
+          video
+            .play()
+            .then(() => {
+              rafId = requestAnimationFrame(render);
+            })
+            .catch(() => {
+              video.muted = true;
+              video
+                .play()
+                .then(() => {
+                  rafId = requestAnimationFrame(render);
+                })
+                .catch((err) => {
+                  clean();
+                  reject(err instanceof Error ? err : new Error(`Could not play clip #${i + 1}.`));
+                });
+            });
+        };
+      });
+    }
+
+    if (recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    const blob = await stopPromise;
+    const finalMime = recorder.mimeType || codec.mimeType || 'video/webm';
+    const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+    onProgress?.(100, clips.length, clips.length);
+    return {
+      blob,
+      mimeType: finalMime,
+      extension: ext,
+      width: outW,
+      height: outH,
+      duration: Math.max(0.5, totalDuration),
+    };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    canvasStream.getTracks().forEach((t) => t.stop());
+    if (audioCtx) void audioCtx.close().catch(() => {});
+  }
+}

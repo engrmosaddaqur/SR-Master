@@ -27,6 +27,7 @@ import {
 } from './types';
 import { useStudioRecorder } from './hooks/useStudioRecorder';
 import {
+  cleanupOldMedia,
   deleteMediaRecord,
   getMediaRecord,
   getStorageSummary,
@@ -62,6 +63,7 @@ import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { MediaPreviewModal } from './components/MediaPreviewModal';
 import { RegionCropModal } from './components/RegionCropModal';
+import { ScreenshotAnnotatorModal } from './components/ScreenshotAnnotatorModal';
 
 const APP_ICON_SRC = '/sr-master-icon.png';
 
@@ -114,6 +116,7 @@ export default function App() {
     screenshotCount: 0,
   });
   const [previewRecord, setPreviewRecord] = useState<MediaRecordFull | null>(null);
+  const [annotatingRecord, setAnnotatingRecord] = useState<MediaRecordFull | null>(null);
   const [pendingRegionShot, setPendingRegionShot] = useState<{
     blob: Blob;
     format: ScreenshotFormat;
@@ -158,8 +161,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refreshLibrary();
-  }, [refreshLibrary]);
+    const runInit = async () => {
+      if (settings.autoCleanupDays > 0) {
+        try {
+          const removed = await cleanupOldMedia(settings.autoCleanupDays);
+          if (removed > 0) {
+            onNotice(`Auto-cleanup removed ${removed} capture${removed === 1 ? '' : 's'} older than ${settings.autoCleanupDays} days.`);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      await refreshLibrary();
+    };
+    void runInit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleMediaSaved = useCallback(
     async (record: MediaRecordFull) => {
@@ -348,6 +365,22 @@ export default function App() {
         setPreviewRecord(full);
       } catch {
         onError('Failed to open media file.');
+      }
+    },
+    [onError]
+  );
+
+  const handleOpenAnnotator = useCallback(
+    async (meta: MediaRecordMeta) => {
+      try {
+        const full = await getMediaRecord(meta.id);
+        if (!full) {
+          onError('Screenshot could not be loaded for editing.');
+          return;
+        }
+        setAnnotatingRecord(full);
+      } catch {
+        onError('Failed to open screenshot editor.');
       }
     },
     [onError]
@@ -846,6 +879,7 @@ export default function App() {
               onTakeScreenshot={handleTakeScreenshot}
               onTakeRegionScreenshot={handleTakeRegionScreenshot}
               onOpenRecord={(r) => void handleOpenRecord(r)}
+              onAnnotateRecord={(r) => void handleOpenAnnotator(r)}
               onCopyRecord={(r) => void handleCopyRecord(r)}
               onDownloadRecord={(r) => void handleDownloadRecord(r)}
               onDeleteRecord={(r) => setDeleteTarget(r)}
@@ -974,6 +1008,18 @@ export default function App() {
         onDelete={(r) => setDeleteTarget(r)}
         onCaptureFrame={handleCaptureFrameFromModal}
         onEditInTools={handleEditInTools}
+        onAnnotateScreenshot={(r) => setAnnotatingRecord(r)}
+      />
+
+      {/* Screenshot Annotator Modal (Pen, Arrow, Rect, Text, Blur Redaction) */}
+      <ScreenshotAnnotatorModal
+        record={annotatingRecord}
+        format={settings.defaultScreenshotFormat}
+        quality={settings.screenshotQuality}
+        onClose={() => setAnnotatingRecord(null)}
+        onSaveCopy={handleMediaSaved}
+        onNotice={onNotice}
+        onError={onError}
       />
 
       {/* Region Selection Cropper Modal */}

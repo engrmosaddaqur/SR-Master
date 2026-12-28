@@ -9,7 +9,9 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.ImageReader
 import android.media.MediaCodec
@@ -18,6 +20,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -43,7 +46,10 @@ class ManualRegionRecorder(
     private val fps: Int,
     private val videoBitrate: Int,
     private val audioBitrate: Int,
-    private val recordMic: Boolean
+    private val recordMic: Boolean,
+    private val recordInternal: Boolean = false,
+    private val micVolume: Float = 1.0f,
+    private val internalVolume: Float = 1.0f
 ) {
     private val muxerLock = Any()
     private val framePaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -56,6 +62,7 @@ class ManualRegionRecorder(
 
     private var audioCodec: MediaCodec? = null
     private var audioRecord: AudioRecord? = null
+    private var internalAudioRecord: AudioRecord? = null
     private var audioThread: Thread? = null
 
     private var videoThread: HandlerThread? = null
@@ -100,7 +107,7 @@ class ManualRegionRecorder(
             videoCodec = vCodec
             videoInputSurface = surface
 
-            if (recordMic) {
+            if (recordMic || (recordInternal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)) {
                 audioEnabled = setupAudioEncoder()
             }
 
@@ -159,18 +166,61 @@ class ManualRegionRecorder(
             val pcmFormat = AudioFormat.ENCODING_PCM_16BIT
             val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, pcmFormat)
             if (minBuf <= 0) return false
+            val bufBytes = (minBuf * 2).coerceAtLeast(4096)
 
-            val recorder = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                channelConfig,
-                pcmFormat,
-                (minBuf * 2).coerceAtLeast(4096)
-            )
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                recorder.release()
-                return false
+            var micRec: AudioRecord? = null
+            if (recordMic) {
+                try {
+                    val r = AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        sampleRate,
+                        channelConfig,
+                        pcmFormat,
+                        bufBytes
+                    )
+                    if (r.state == AudioRecord.STATE_INITIALIZED) {
+                        r.startRecording()
+                        micRec = r
+                    } else {
+                        r.release()
+                    }
+                } catch (_: SecurityException) {
+                    micRec = null
+                } catch (_: Exception) {
+                    micRec = null
+                }
             }
+
+            var intRec: AudioRecord? = null
+            if (recordInternal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val cfg = AudioPlaybackCaptureConfiguration.Builder(projection)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                        .build()
+                    val fmt = AudioFormat.Builder()
+                        .setEncoding(pcmFormat)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelConfig)
+                        .build()
+                    val r = AudioRecord.Builder()
+                        .setAudioFormat(fmt)
+                        .setBufferSizeInBytes(bufBytes)
+                        .setAudioPlaybackCaptureConfig(cfg)
+                        .build()
+                    if (r.state == AudioRecord.STATE_INITIALIZED) {
+                        r.startRecording()
+                        intRec = r
+                    } else {
+                        r.release()
+                    }
+                } catch (_: Exception) {
+                    intRec = null
+                }
+            }
+
+            if (micRec == null && intRec == null) return false
 
             val aFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
@@ -180,17 +230,17 @@ class ManualRegionRecorder(
             val aCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
             aCodec.configure(aFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             aCodec.start()
-            recorder.startRecording()
 
-            audioRecord = recorder
+            audioRecord = micRec
+            internalAudioRecord = intRec
             audioCodec = aCodec
             true
-        } catch (_: SecurityException) {
-            false
         } catch (_: Exception) {
             try { audioRecord?.release() } catch (_: Exception) {}
+            try { internalAudioRecord?.release() } catch (_: Exception) {}
             try { audioCodec?.release() } catch (_: Exception) {}
             audioRecord = null
+            internalAudioRecord = null
             audioCodec = null
             false
         }
@@ -241,23 +291,44 @@ class ManualRegionRecorder(
 
     private fun startAudioLoop() {
         audioThread = Thread {
-            val buf = ByteArray(4096)
+            val micBuf = ByteArray(4096)
+            val intBuf = ByteArray(4096)
+            val mixBuf = ByteArray(4096)
             val aCodec = audioCodec ?: return@Thread
-            val recorder = audioRecord ?: return@Thread
+            val micRec = audioRecord
+            val intRec = internalAudioRecord
+            val mVol = micVolume.coerceIn(0f, 1.5f)
+            val iVol = internalVolume.coerceIn(0f, 1.5f)
             while (running) {
                 if (paused) {
                     try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
                     continue
                 }
-                val read = try { recorder.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
-                if (read > 0) {
+                val readMic = if (micRec != null) try { micRec.read(micBuf, 0, micBuf.size) } catch (_: Exception) { -1 } else 0
+                val readInt = if (intRec != null) try { intRec.read(intBuf, 0, intBuf.size) } catch (_: Exception) { -1 } else 0
+                val bytes = maxOf(readMic.coerceAtLeast(0), readInt.coerceAtLeast(0))
+                if (bytes > 1) {
+                    val sampleCount = bytes / 2
+                    for (s in 0 until sampleCount) {
+                        val idx = s * 2
+                        val micSample = if (idx + 1 < readMic) {
+                            ((micBuf[idx].toInt() and 0xFF) or (micBuf[idx + 1].toInt() shl 8)).toShort()
+                        } else 0
+                        val intSample = if (idx + 1 < readInt) {
+                            ((intBuf[idx].toInt() and 0xFF) or (intBuf[idx + 1].toInt() shl 8)).toShort()
+                        } else 0
+                        val mixed = ((micSample * mVol) + (intSample * iVol)).toInt().coerceIn(-32768, 32767)
+                        mixBuf[idx] = (mixed and 0xFF).toByte()
+                        mixBuf[idx + 1] = ((mixed shr 8) and 0xFF).toByte()
+                    }
+                    val outLen = sampleCount * 2
                     val inIdx = try { aCodec.dequeueInputBuffer(10_000L) } catch (_: Exception) { -1 }
                     if (inIdx >= 0) {
                         val inBuf = aCodec.getInputBuffer(inIdx)
                         if (inBuf != null) {
                             inBuf.clear()
-                            val toCopy = read.coerceAtMost(inBuf.remaining())
-                            inBuf.put(buf, 0, toCopy)
+                            val toCopy = outLen.coerceAtMost(inBuf.remaining())
+                            inBuf.put(mixBuf, 0, toCopy)
                             var pts = currentPtsUs()
                             if (pts <= lastAudioPtsUs) pts = lastAudioPtsUs + 1L
                             lastAudioPtsUs = pts
@@ -433,6 +504,9 @@ class ManualRegionRecorder(
         try { audioRecord?.stop() } catch (_: Exception) {}
         try { audioRecord?.release() } catch (_: Exception) {}
         audioRecord = null
+        try { internalAudioRecord?.stop() } catch (_: Exception) {}
+        try { internalAudioRecord?.release() } catch (_: Exception) {}
+        internalAudioRecord = null
         try { audioCodec?.stop() } catch (_: Exception) {}
         try { audioCodec?.release() } catch (_: Exception) {}
         audioCodec = null

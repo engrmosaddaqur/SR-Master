@@ -12,6 +12,7 @@ interface MediaPreviewModalProps {
   onDelete: (record: MediaRecordMeta) => void;
   onCaptureFrame?: (videoEl: HTMLVideoElement, sourceRecord: MediaRecordFull) => Promise<void>;
   onEditInTools?: (record: MediaRecordMeta) => void;
+  onAnnotateScreenshot?: (record: MediaRecordFull) => void;
 }
 
 export function MediaPreviewModal({
@@ -23,6 +24,7 @@ export function MediaPreviewModal({
   onDelete,
   onCaptureFrame,
   onEditInTools,
+  onAnnotateScreenshot,
 }: MediaPreviewModalProps) {
   const [objectUrl, setObjectUrl] = useState<string>('');
   const [editing, setEditing] = useState(false);
@@ -188,6 +190,19 @@ export function MediaPreviewModal({
               >
                 <Scissors className="w-3.5 h-3.5" />
                 Video Tools
+              </button>
+            )}
+            {record.kind === 'screenshot' && onAnnotateScreenshot && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onAnnotateScreenshot(record);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#323236] dark:hover:bg-[#3B3B40] text-slate-800 dark:text-[#F5F5F7] text-xs font-medium cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Annotate
               </button>
             )}
             <button

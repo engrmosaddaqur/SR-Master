@@ -154,6 +154,35 @@ export function SettingsView({
               <option value={10}>10 seconds</option>
             </select>
           </label>
+
+          <label className="block space-y-1.5">
+            <span className="text-xs text-slate-500 dark:text-[#9A9AA3]">Auto-Stop Recording</span>
+            <select
+              value={settings.autoStopMinutes}
+              onChange={(e) => onUpdateSettings({ autoStopMinutes: Number(e.target.value) })}
+              className="w-full rounded-lg border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] px-3 py-2 text-xs text-slate-900 dark:text-[#F5F5F7]"
+            >
+              <option value={0}>Off</option>
+              <option value={5}>5 minutes</option>
+              <option value={15}>15 minutes</option>
+              <option value={30}>30 minutes</option>
+              <option value={60}>60 minutes</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="text-xs text-slate-500 dark:text-[#9A9AA3]">Auto-Delete Old Captures</span>
+            <select
+              value={settings.autoCleanupDays}
+              onChange={(e) => onUpdateSettings({ autoCleanupDays: Number(e.target.value) })}
+              className="w-full rounded-lg border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] px-3 py-2 text-xs text-slate-900 dark:text-[#F5F5F7]"
+            >
+              <option value={0}>Off</option>
+              <option value={7}>Older than 7 days</option>
+              <option value={14}>Older than 14 days</option>
+              <option value={30}>Older than 30 days</option>
+            </select>
+          </label>
         </div>
 
         <div className="pt-2 space-y-3 border-t border-slate-100 dark:border-white/5">
@@ -162,6 +191,11 @@ export function SettingsView({
               key: 'showCursor' as const,
               label: 'Show mouse cursor during screen capture',
               hint: 'Supported on desktop browsers and native Windows build.',
+            },
+            {
+              key: 'noiseSuppression' as const,
+              label: 'Audio noise suppression & loudness balancing',
+              hint: 'Applies browser noise suppression, echo cancellation, and auto gain.',
             },
             {
               key: 'autoSave' as const,
@@ -198,15 +232,28 @@ export function SettingsView({
           ))}
         </div>
 
-        <label className="block space-y-1.5 max-w-sm">
-          <span className="text-xs text-slate-500 dark:text-[#9A9AA3]">Default Filename Prefix</span>
-          <input
-            type="text"
-            value={settings.fileNamePrefix}
-            onChange={(e) => onUpdateSettings({ fileNamePrefix: e.target.value })}
-            className="w-full rounded-lg border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] px-3 py-2 text-xs font-mono text-slate-900 dark:text-[#F5F5F7]"
-          />
-        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <label className="block space-y-1.5">
+            <span className="text-xs text-slate-500 dark:text-[#9A9AA3]">Default Filename Prefix</span>
+            <input
+              type="text"
+              value={settings.fileNamePrefix}
+              onChange={(e) => onUpdateSettings({ fileNamePrefix: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] px-3 py-2 text-xs font-mono text-slate-900 dark:text-[#F5F5F7]"
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="text-xs text-slate-500 dark:text-[#9A9AA3]">Corner Watermark Text (Optional)</span>
+            <input
+              type="text"
+              value={settings.watermarkText}
+              placeholder="e.g. SR Master · Mosaddaq"
+              onChange={(e) => onUpdateSettings({ watermarkText: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 dark:border-[#3A3A3D] bg-slate-50 dark:bg-[#323236] px-3 py-2 text-xs text-slate-900 dark:text-[#F5F5F7]"
+            />
+          </label>
+        </div>
       </section>
 
       {/* Hotkeys */}

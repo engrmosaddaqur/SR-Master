@@ -39,12 +39,12 @@ public sealed class FloatingControlController : IDisposable
     private const double AutoHideTrackWidthDiu = 38.0;
     private const double AutoHideSeconds = 10.0;
 
-    private static readonly Color GlassToolbarBg = Color.FromRgb(0x19, 0x1A, 0x1E);
-    private static readonly Color GlassPopupBg = Color.FromRgb(0x1C, 0x1D, 0x22);
-    private static readonly Color GlassPillBg = Color.FromRgb(0x26, 0x28, 0x30);
-    private static readonly Color GlassPillHover = Color.FromRgb(0x34, 0x37, 0x42);
-    private static readonly Color GlassPillPress = Color.FromRgb(0x3F, 0x43, 0x50);
-    private static readonly Color GlassBorder = Color.FromRgb(0x38, 0x3A, 0x44);
+    private static Color GlassToolbarBg = Color.FromRgb(0x19, 0x1A, 0x1E);
+    private static Color GlassPopupBg = Color.FromRgb(0x1C, 0x1D, 0x22);
+    private static Color GlassPillBg = Color.FromRgb(0x26, 0x28, 0x30);
+    private static Color GlassPillHover = Color.FromRgb(0x34, 0x37, 0x42);
+    private static Color GlassPillPress = Color.FromRgb(0x3F, 0x43, 0x50);
+    private static Color GlassBorder = Color.FromRgb(0x38, 0x3A, 0x44);
     private static readonly Color ActiveBlue = Color.FromRgb(0x0E, 0xA5, 0xE9);
     private static readonly Color AutoHideOffAmber = Color.FromRgb(0xF5, 0x9E, 0x0B);
     private static readonly Color InkLight = Color.FromRgb(0xE4, 0xE4, 0xE7);
@@ -110,6 +110,49 @@ public sealed class FloatingControlController : IDisposable
 
     public bool IsToolsOpen => _isToolsOpen;
     public bool IsAutoHidden => _isAutoHidden;
+
+    public void ApplyTheme(bool transparentGlass)
+    {
+        if (transparentGlass)
+        {
+            GlassToolbarBg = Color.FromArgb(0x66, 0x16, 0x17, 0x1C);
+            GlassPopupBg = Color.FromArgb(0x78, 0x16, 0x17, 0x1C);
+            GlassPillBg = Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF);
+            GlassPillHover = Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF);
+            GlassPillPress = Color.FromArgb(0x5A, 0xFF, 0xFF, 0xFF);
+            GlassBorder = Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF);
+        }
+        else
+        {
+            GlassToolbarBg = Color.FromRgb(0x19, 0x1A, 0x1E);
+            GlassPopupBg = Color.FromRgb(0x1C, 0x1D, 0x22);
+            GlassPillBg = Color.FromRgb(0x26, 0x28, 0x30);
+            GlassPillHover = Color.FromRgb(0x34, 0x37, 0x42);
+            GlassPillPress = Color.FromRgb(0x3F, 0x43, 0x50);
+            GlassBorder = Color.FromRgb(0x38, 0x3A, 0x44);
+        }
+
+        if (_toolbarWindow?.Content is Border tbBorder)
+        {
+            tbBorder.Background = new SolidColorBrush(GlassToolbarBg);
+            tbBorder.BorderBrush = new SolidColorBrush(GlassBorder);
+        }
+        if (_colorPopupWindow?.Content is Border cpBorder)
+        {
+            cpBorder.Background = new SolidColorBrush(GlassPopupBg);
+            cpBorder.BorderBrush = new SolidColorBrush(GlassBorder);
+        }
+        if (_thicknessPopupWindow?.Content is Border tpBorder)
+        {
+            tpBorder.Background = new SolidColorBrush(GlassPopupBg);
+            tpBorder.BorderBrush = new SolidColorBrush(GlassBorder);
+        }
+        if (_colorButton != null)
+            _colorButton.Template = BuildFlatBtnTemplate(GlassPillBg, GlassPillHover, GlassPillPress, 5);
+        if (_thicknessButton != null)
+            _thicknessButton.Template = BuildFlatBtnTemplate(GlassPillBg, GlassPillHover, GlassPillPress, 5);
+        UpdateToolButtonHighlights();
+    }
 
     public FloatingControlController(Action<bool>? onToolsVisibilityChanged = null)
     {
