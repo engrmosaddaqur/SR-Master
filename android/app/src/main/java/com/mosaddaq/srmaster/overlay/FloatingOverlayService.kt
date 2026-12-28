@@ -734,7 +734,7 @@ class FloatingOverlayService : Service() {
         val tint: Int,
         val borderColor: Int,
         val description: String,
-        val fillColor: Int = surfaceFillHex("#7310131A", "#F2181A22"),
+        val fillColor: Int? = null,
         val onClick: () -> Unit
     )
 
@@ -869,7 +869,7 @@ class FloatingOverlayService : Service() {
                 contentDescription = item.description
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(item.fillColor)
+                    setColor(item.fillColor ?: surfaceFillHex("#7310131A", "#F2181A22"))
                     setStroke(dp(1), item.borderColor)
                 }
                 layoutParams = FrameLayout.LayoutParams(btnSize, btnSize).apply {
